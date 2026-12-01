@@ -231,7 +231,19 @@
                 <span id="alg-sim-cat" class="alg-tag">PLL</span>
               </div>
             </div>
-            <div id="alg-sim-player" class="alg-sim-player"></div>
+            <div id="alg-sim-player" class="alg-sim-player">
+              <twisty-player
+                id="alg-twisty-player"
+                puzzle="3x3x3"
+                visualization="3D"
+                background="none"
+                control-panel="bottom-row"
+                experimental-setup-anchor="end"
+                camera-latitude-limit="none"
+                experimental-drag-input="auto"
+              ></twisty-player>
+              <div id="alg-step-cube-wrap" class="hidden" style="width:100%; height:100%; display:grid; place-items:center;"></div>
+            </div>
             <div class="alg-player-controls">
               <button id="alg-reset-btn" class="btn-outline" type="button">↺</button>
               <button id="alg-prev-btn" class="btn-outline" type="button">◀</button>

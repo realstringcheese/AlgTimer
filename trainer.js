@@ -332,30 +332,172 @@ function stopAlgPlayback() {
   if (activeAlgTwisty) { try { activeAlgTwisty.pause?.(); } catch {} }
 }
 
+function sanitizeStickering(s) {
+  const valid = ["full", "cross", "F2L", "OLL", "PLL", "LL"];
+  if (s === "CMLL" || s === "COLL") return "LL";
+  return valid.includes(s) ? s : "full";
+}
+
+function stopAlgPlayback() {
+  clearInterval(algPlayTimer);
+  algPlayTimer = null;
+  algIsPlaying = false;
+  const playBtn = $("alg-play-btn");
+  if (playBtn) playBtn.textContent = "▶ Play";
+  const tp = $("alg-twisty-player");
+  if (tp) {
+    try { tp.pause(); } catch {}
+  }
+}
+
 function renderAlgSimulatorStage() {
   if (!currentAlgItem) return;
-  const host = $("alg-sim-player"), modeBtn = $("alg-view-mode-btn"), speed = Number($("alg-speed-select")?.value || 1);
-  const useWebGL = algViewMode === "webgl" && Boolean(customElements.get("twisty-player")) && ctx.getActiveTab() === "algs";
+  const tp = $("alg-twisty-player");
+  const stepWrap = $("alg-step-cube-wrap");
+  const modeBtn = $("alg-view-mode-btn");
+  const speed = Number($("alg-speed-select")?.value || 1);
+  const useWebGL = algViewMode === "webgl" && Boolean(customElements.get("twisty-player"));
+
   if (modeBtn) modeBtn.textContent = useWebGL ? "3D Video" : "Step Cube";
 
-  if (useWebGL) {
-    host.innerHTML = "";
-    const tp = document.createElement("twisty-player");
-    tp.setAttribute("puzzle", "3x3x3"); tp.setAttribute("visualization", "3D"); tp.setAttribute("background", "none");
-    tp.setAttribute("control-panel", "bottom-row"); tp.setAttribute("experimental-setup-anchor", "end");
-    tp.setAttribute("experimental-stickering", currentAlgItem.stickering); tp.setAttribute("alg", currentAlgItem.alg);
-    tp.setAttribute("camera-latitude-limit", "none"); tp.setAttribute("experimental-drag-input", "auto");
-    try { tp.tempoScale = speed; } catch {}
-    host.appendChild(tp); activeAlgTwisty = tp;
-  } else {
-    activeAlgTwisty = null;
+  if (useWebGL && tp) {
+    if (stepWrap) stepWrap.classList.add("hidden");
+    tp.classList.remove("hidden");
+    try {
+      tp.puzzle = "3x3x3";
+      tp.alg = currentAlgItem.alg;
+      tp.experimentalStickering = sanitizeStickering(currentAlgItem.stickering);
+      tp.tempoScale = speed;
+      tp.jumpToStart?.();
+    } catch (e) {
+      console.warn("Twisty update warning:", e);
+    }
+  } else if (stepWrap) {
+    if (tp) tp.classList.add("hidden");
+    stepWrap.classList.remove("hidden");
     const cube = getCubeAtStep(currentAlgItem.alg, algStepIndex);
-    host.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;padding:8px;">${renderIsoCubeSVG(cube, 30, 110, 98, "0 0 220 200")}</div>`;
+    stepWrap.innerHTML = renderIsoCubeSVG(cube, 30, 110, 98, "0 0 220 200");
   }
-  const toks = currentAlgItem.alg.trim().split(/\s+/).filter(Boolean), bar = $("alg-sim-moves");
-  bar.innerHTML = toks.map((t, i) => `<button class="move-chip ${i === algStepIndex ? "current" : i < algStepIndex ? "done" : ""}" data-step="${i + 1}" type="button">${t}</button>`).join("");
-  bar.querySelectorAll(".move-chip").forEach((chip) => { chip.addEventListener("click", () => { stopAlgPlayback(); algViewMode = "step"; algStepIndex = Number(chip.dataset.step); renderAlgSimulatorStage(); }); });
+
+  renderAlgMoveChips();
 }
+
+function renderAlgMoveChips() {
+  if (!currentAlgItem) return;
+  const toks = currentAlgItem.alg.trim().split(/\s+/).filter(Boolean);
+  const bar = $("alg-sim-moves");
+  if (!bar) return;
+  bar.innerHTML = toks.map((t, i) =>
+    `<button class="move-chip ${i === algStepIndex ? "current" : i < algStepIndex ? "done" : ""}" data-step="${i + 1}" type="button">${t}</button>`
+  ).join("");
+
+  bar.querySelectorAll(".move-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      stopAlgPlayback();
+      algViewMode = "step";
+      algStepIndex = Number(chip.dataset.step);
+      renderAlgSimulatorStage();
+    });
+  });
+}
+
+function loadAlgSimulator(item) {
+  stopAlgPlayback();
+  currentAlgItem = item;
+  algStepIndex = 0;
+  if ($("alg-sim-title")) $("alg-sim-title").textContent = item.name;
+  if ($("alg-sim-cat")) $("alg-sim-cat").textContent = item.cat;
+  if ($("alg-sim-tip")) $("alg-sim-tip").textContent = item.tip || "";
+  renderAlgSimulatorStage();
+}
+
+// Playback & Step Controls using Twisty's native engine
+$("alg-search-input")?.addEventListener("input", (e) => {
+  algSearchQuery = e.target.value;
+  renderAlgs();
+});
+
+$("alg-view-mode-btn")?.addEventListener("click", () => {
+  stopAlgPlayback();
+  algViewMode = algViewMode === "webgl" ? "step" : "webgl";
+  renderAlgSimulatorStage();
+});
+
+$("alg-play-btn")?.addEventListener("click", () => {
+  if (!currentAlgItem) return;
+  const playBtn = $("alg-play-btn");
+  const tp = $("alg-twisty-player");
+  const speed = Number($("alg-speed-select")?.value || 1);
+  const toks = currentAlgItem.alg.trim().split(/\s+/).filter(Boolean);
+
+  if (algIsPlaying) {
+    stopAlgPlayback();
+    return;
+  }
+
+  if (algViewMode === "webgl" && tp) {
+    try {
+      tp.tempoScale = speed;
+      tp.play();
+      algIsPlaying = true;
+      if (playBtn) playBtn.textContent = "⏸ Pause";
+      const totalMs = Math.max(1200, Math.round((toks.length * 600) / speed));
+      algPlayTimer = setTimeout(() => {
+        algIsPlaying = false;
+        if (playBtn) playBtn.textContent = "▶ Play";
+      }, totalMs);
+      return;
+    } catch {}
+  }
+
+  // Step Cube Animation fallback
+  if (algStepIndex >= toks.length) algStepIndex = 0;
+  algIsPlaying = true;
+  if (playBtn) playBtn.textContent = "⏸ Pause";
+  renderAlgSimulatorStage();
+  algPlayTimer = setInterval(() => {
+    if (algStepIndex < toks.length) {
+      algStepIndex++;
+      renderAlgSimulatorStage();
+    } else {
+      stopAlgPlayback();
+    }
+  }, Math.round(550 / speed));
+});
+
+$("alg-reset-btn")?.addEventListener("click", () => {
+  stopAlgPlayback();
+  algStepIndex = 0;
+  const tp = $("alg-twisty-player");
+  if (algViewMode === "webgl" && tp) {
+    try { tp.jumpToStart(); } catch {}
+  }
+  renderAlgSimulatorStage();
+});
+
+$("alg-prev-btn")?.addEventListener("click", () => {
+  if (!currentAlgItem) return;
+  stopAlgPlayback();
+  algViewMode = "step";
+  algStepIndex = Math.max(0, algStepIndex - 1);
+  renderAlgSimulatorStage();
+});
+
+$("alg-next-btn")?.addEventListener("click", () => {
+  if (!currentAlgItem) return;
+  stopAlgPlayback();
+  algViewMode = "step";
+  const toks = currentAlgItem.alg.trim().split(/\s+/).filter(Boolean);
+  algStepIndex = Math.min(toks.length, algStepIndex + 1);
+  renderAlgSimulatorStage();
+});
+
+$("alg-speed-select")?.addEventListener("change", () => {
+  const tp = $("alg-twisty-player");
+  if (tp) {
+    try { tp.tempoScale = Number($("alg-speed-select").value); } catch {}
+  }
+});
 
 function loadAlgSimulator(item) { stopAlgPlayback(); currentAlgItem = item; algStepIndex = 0; $("alg-sim-title").textContent = item.name; $("alg-sim-cat").textContent = item.cat; $("alg-sim-tip").textContent = item.tip; renderAlgSimulatorStage(); }
 
