@@ -9,7 +9,7 @@ const CUBE_OFF = { U: 0, R: 9, F: 18, D: 27, L: 36, B: 45 };
 const STICKER_HEX = { U: "#facc15", R: "#ef4444", F: "#22c55e", D: "#f8fafc", L: "#f97316", B: "#3b82f6" };
 
 let ctx = null;
-let algStatus = {}; // { [algId]: "red" | "yellow" | "green" }
+let algStatus = {};
 let algReps = {};
 
 let activeAlgFilter = "ALL";
@@ -21,7 +21,6 @@ let algStepIndex = 0;
 let algIsPlaying = false;
 let algPlayTimer = null;
 let algViewMode = "webgl";
-let activeAlgTwisty = null;
 let currentAlgItem = null;
 
 let drillMode = "alg"; // "alg" | "oll" | "pll" | "ll"
@@ -49,7 +48,6 @@ function loadAlgStatusStorage() {
       return;
     }
   } catch {}
-  // Migrate any older "learned" array into green status
   algStatus = {};
   try {
     const old = JSON.parse(localStorage.getItem(STORAGE_LEARNED_KEY)) || [];
@@ -126,33 +124,24 @@ function renderTopDownLLSVG(cube, stickering) {
   const isCMLL = stickering === "CMLL" || stickering === "COLL";
   const isOLL = stickering === "OLL";
   const O = CUBE_OFF;
-
-  // Corners on U face: 0=UBL, 2=UBR, 6=UFL, 8=UFR
   const cornerUIndices = [0, 2, 6, 8];
 
-  // Colors for U face stickers
   const getUColor = (r, col) => {
     const idx = r * 3 + col;
     const sticker = cube[idx];
-
     if (isCMLL) {
-      // In CMLL, edges are ignored (dimmed). Corners show yellow if oriented.
       if (!cornerUIndices.includes(idx)) return "#262930";
       return sticker === "U" ? STICKER_HEX.U : "#383c46";
     }
     if (isOLL) {
       return sticker === "U" ? STICKER_HEX.U : "#383c46";
     }
-    // PLL / Full: show real sticker colors
     return STICKER_HEX[sticker];
   };
 
-  // Colors for side stickers (tabs around the outside)
   const getSideColor = (idx, isCorner) => {
     const sticker = cube[idx];
-
     if (isCMLL) {
-      // CMLL KEY FIX: Edges are dimmed, but corners MUST show their real side colors!
       if (!isCorner) return "#22242a";
       return STICKER_HEX[sticker];
     }
@@ -164,14 +153,12 @@ function renderTopDownLLSVG(cube, stickering) {
 
   let out = `<svg viewBox="0 0 112 112" width="100%" height="100%">`;
 
-  // Draw 3x3 U face
   for (let r = 0; r < 3; r++) {
     for (let col = 0; col < 3; col++) {
       out += `<rect x="${20 + col * 24}" y="${20 + r * 24}" width="22" height="22" rx="3" fill="${getUColor(r, col)}" stroke="#111" stroke-width="1.5"/>`;
     }
   }
 
-  // Back tabs (top): B[2] (corner), B[1] (edge), B[0] (corner)
   [
     { idx: O.B + 2, isCorner: true },
     { idx: O.B + 1, isCorner: false },
@@ -180,7 +167,6 @@ function renderTopDownLLSVG(cube, stickering) {
     out += `<rect x="${20 + col * 24}" y="9" width="22" height="8" rx="2" fill="${getSideColor(tab.idx, tab.isCorner)}" stroke="#111" stroke-width="1.2"/>`;
   });
 
-  // Front tabs (bottom): F[0] (corner), F[1] (edge), F[2] (corner)
   [
     { idx: O.F + 0, isCorner: true },
     { idx: O.F + 1, isCorner: false },
@@ -189,7 +175,6 @@ function renderTopDownLLSVG(cube, stickering) {
     out += `<rect x="${20 + col * 24}" y="95" width="22" height="8" rx="2" fill="${getSideColor(tab.idx, tab.isCorner)}" stroke="#111" stroke-width="1.2"/>`;
   });
 
-  // Left tabs: L[0] (corner), L[1] (edge), L[2] (corner)
   [
     { idx: O.L + 0, isCorner: true },
     { idx: O.L + 1, isCorner: false },
@@ -198,7 +183,6 @@ function renderTopDownLLSVG(cube, stickering) {
     out += `<rect x="9" y="${20 + r * 24}" width="8" height="22" rx="2" fill="${getSideColor(tab.idx, tab.isCorner)}" stroke="#111" stroke-width="1.2"/>`;
   });
 
-  // Right tabs: R[2] (corner), R[1] (edge), R[0] (corner)
   [
     { idx: O.R + 2, isCorner: true },
     { idx: O.R + 1, isCorner: false },
@@ -228,7 +212,7 @@ function renderAlgCaseVisual(item) {
   return renderIsoCubeSVG(cube, 23, 100, 86, "0 0 200 172");
 }
 
-// === OLL & PLL F2L-SOLVED SCRAMBLE GENERATOR (With Pool Filter) ===
+// === OLL & PLL F2L-SOLVED SCRAMBLE GENERATOR ===
 const randItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const AUFS = ["", "U", "U'", "U2"];
 
@@ -327,18 +311,6 @@ function renderAlgs() {
 }
 
 function stopAlgPlayback() {
-  clearInterval(algPlayTimer); algPlayTimer = null; algIsPlaying = false;
-  if ($("alg-play-btn")) $("alg-play-btn").textContent = "▶ Play";
-  if (activeAlgTwisty) { try { activeAlgTwisty.pause?.(); } catch {} }
-}
-
-function sanitizeStickering(s) {
-  const valid = ["full", "cross", "F2L", "OLL", "PLL", "LL"];
-  if (s === "CMLL" || s === "COLL") return "LL";
-  return valid.includes(s) ? s : "full";
-}
-
-function stopAlgPlayback() {
   clearInterval(algPlayTimer);
   algPlayTimer = null;
   algIsPlaying = false;
@@ -348,6 +320,12 @@ function stopAlgPlayback() {
   if (tp) {
     try { tp.pause(); } catch {}
   }
+}
+
+function sanitizeStickering(s) {
+  const valid = ["full", "cross", "F2L", "OLL", "PLL", "LL"];
+  if (s === "CMLL" || s === "COLL") return "LL";
+  return valid.includes(s) ? s : "full";
 }
 
 function renderAlgSimulatorStage() {
@@ -410,96 +388,6 @@ function loadAlgSimulator(item) {
   if ($("alg-sim-tip")) $("alg-sim-tip").textContent = item.tip || "";
   renderAlgSimulatorStage();
 }
-
-// Playback & Step Controls using Twisty's native engine
-$("alg-search-input")?.addEventListener("input", (e) => {
-  algSearchQuery = e.target.value;
-  renderAlgs();
-});
-
-$("alg-view-mode-btn")?.addEventListener("click", () => {
-  stopAlgPlayback();
-  algViewMode = algViewMode === "webgl" ? "step" : "webgl";
-  renderAlgSimulatorStage();
-});
-
-$("alg-play-btn")?.addEventListener("click", () => {
-  if (!currentAlgItem) return;
-  const playBtn = $("alg-play-btn");
-  const tp = $("alg-twisty-player");
-  const speed = Number($("alg-speed-select")?.value || 1);
-  const toks = currentAlgItem.alg.trim().split(/\s+/).filter(Boolean);
-
-  if (algIsPlaying) {
-    stopAlgPlayback();
-    return;
-  }
-
-  if (algViewMode === "webgl" && tp) {
-    try {
-      tp.tempoScale = speed;
-      tp.play();
-      algIsPlaying = true;
-      if (playBtn) playBtn.textContent = "⏸ Pause";
-      const totalMs = Math.max(1200, Math.round((toks.length * 600) / speed));
-      algPlayTimer = setTimeout(() => {
-        algIsPlaying = false;
-        if (playBtn) playBtn.textContent = "▶ Play";
-      }, totalMs);
-      return;
-    } catch {}
-  }
-
-  // Step Cube Animation fallback
-  if (algStepIndex >= toks.length) algStepIndex = 0;
-  algIsPlaying = true;
-  if (playBtn) playBtn.textContent = "⏸ Pause";
-  renderAlgSimulatorStage();
-  algPlayTimer = setInterval(() => {
-    if (algStepIndex < toks.length) {
-      algStepIndex++;
-      renderAlgSimulatorStage();
-    } else {
-      stopAlgPlayback();
-    }
-  }, Math.round(550 / speed));
-});
-
-$("alg-reset-btn")?.addEventListener("click", () => {
-  stopAlgPlayback();
-  algStepIndex = 0;
-  const tp = $("alg-twisty-player");
-  if (algViewMode === "webgl" && tp) {
-    try { tp.jumpToStart(); } catch {}
-  }
-  renderAlgSimulatorStage();
-});
-
-$("alg-prev-btn")?.addEventListener("click", () => {
-  if (!currentAlgItem) return;
-  stopAlgPlayback();
-  algViewMode = "step";
-  algStepIndex = Math.max(0, algStepIndex - 1);
-  renderAlgSimulatorStage();
-});
-
-$("alg-next-btn")?.addEventListener("click", () => {
-  if (!currentAlgItem) return;
-  stopAlgPlayback();
-  algViewMode = "step";
-  const toks = currentAlgItem.alg.trim().split(/\s+/).filter(Boolean);
-  algStepIndex = Math.min(toks.length, algStepIndex + 1);
-  renderAlgSimulatorStage();
-});
-
-$("alg-speed-select")?.addEventListener("change", () => {
-  const tp = $("alg-twisty-player");
-  if (tp) {
-    try { tp.tempoScale = Number($("alg-speed-select").value); } catch {}
-  }
-});
-
-function loadAlgSimulator(item) { stopAlgPlayback(); currentAlgItem = item; algStepIndex = 0; $("alg-sim-title").textContent = item.name; $("alg-sim-cat").textContent = item.cat; $("alg-sim-tip").textContent = item.tip; renderAlgSimulatorStage(); }
 
 function renderGuide() {
   const g = METHOD_GUIDES[ctx.getSettings().profileMethod] || METHOD_GUIDES.CFOP;
@@ -725,26 +613,75 @@ export function initTrainer(context) {
   $("alg-search-input")?.addEventListener("input", (e) => { algSearchQuery = e.target.value; renderAlgs(); });
   $("alg-status-filter")?.addEventListener("change", (e) => { activeStatusFilter = e.target.value; renderAlgs(); e.target.blur(); });
   $("alg-view-mode-btn")?.addEventListener("click", () => { stopAlgPlayback(); algViewMode = algViewMode === "webgl" ? "step" : "webgl"; renderAlgSimulatorStage(); });
+  
   $("alg-play-btn")?.addEventListener("click", () => {
     if (!currentAlgItem) return;
     const playBtn = $("alg-play-btn"), toks = currentAlgItem.alg.trim().split(/\s+/).filter(Boolean), speed = Number($("alg-speed-select")?.value || 1);
+    const tp = $("alg-twisty-player");
+
     if (algIsPlaying) { stopAlgPlayback(); return; }
-    if (algViewMode === "webgl" && activeAlgTwisty) {
+
+    if (algViewMode === "webgl" && tp) {
       try {
-        activeAlgTwisty.tempoScale = speed; activeAlgTwisty.jumpToStart?.(); activeAlgTwisty.play?.();
-        algIsPlaying = true; playBtn.textContent = "⏸ Pause";
-        algPlayTimer = setTimeout(() => { algIsPlaying = false; playBtn.textContent = "▶ Play"; }, Math.max(1200, Math.round((toks.length * 550) / speed)));
+        tp.tempoScale = speed;
+        tp.play();
+        algIsPlaying = true;
+        playBtn.textContent = "⏸ Pause";
+        const totalMs = Math.max(1200, Math.round((toks.length * 600) / speed));
+        algPlayTimer = setTimeout(() => {
+          algIsPlaying = false;
+          playBtn.textContent = "▶ Play";
+        }, totalMs);
         return;
       } catch {}
     }
+
     if (algStepIndex >= toks.length) algStepIndex = 0;
     algIsPlaying = true; playBtn.textContent = "⏸ Pause"; renderAlgSimulatorStage();
-    algPlayTimer = setInterval(() => { if (algStepIndex < toks.length) { algStepIndex++; renderAlgSimulatorStage(); } else stopAlgPlayback(); }, Math.round(550 / speed));
+    algPlayTimer = setInterval(() => {
+      if (algStepIndex < toks.length) {
+        algStepIndex++;
+        renderAlgSimulatorStage();
+      } else {
+        stopAlgPlayback();
+      }
+    }, Math.round(550 / speed));
   });
-  $("alg-reset-btn")?.addEventListener("click", () => { stopAlgPlayback(); algStepIndex = 0; renderAlgSimulatorStage(); });
-  $("alg-prev-btn")?.addEventListener("click", () => { if (!currentAlgItem) return; stopAlgPlayback(); algViewMode = "step"; algStepIndex = Math.max(0, algStepIndex - 1); renderAlgSimulatorStage(); });
-  $("alg-next-btn")?.addEventListener("click", () => { if (!currentAlgItem) return; stopAlgPlayback(); algViewMode = "step"; const toks = currentAlgItem.alg.trim().split(/\s+/).filter(Boolean); algStepIndex = Math.min(toks.length, algStepIndex + 1); renderAlgSimulatorStage(); });
-  $("alg-speed-select")?.addEventListener("change", () => { if (activeAlgTwisty) try { activeAlgTwisty.tempoScale = Number($("alg-speed-select").value); } catch {} });
+
+  $("alg-reset-btn")?.addEventListener("click", () => {
+    stopAlgPlayback();
+    algStepIndex = 0;
+    const tp = $("alg-twisty-player");
+    if (algViewMode === "webgl" && tp) {
+      try { tp.jumpToStart(); } catch {}
+    }
+    renderAlgSimulatorStage();
+  });
+
+  $("alg-prev-btn")?.addEventListener("click", () => {
+    if (!currentAlgItem) return;
+    stopAlgPlayback();
+    algViewMode = "step";
+    algStepIndex = Math.max(0, algStepIndex - 1);
+    renderAlgSimulatorStage();
+  });
+
+  $("alg-next-btn")?.addEventListener("click", () => {
+    if (!currentAlgItem) return;
+    stopAlgPlayback();
+    algViewMode = "step";
+    const toks = currentAlgItem.alg.trim().split(/\s+/).filter(Boolean);
+    algStepIndex = Math.min(toks.length, algStepIndex + 1);
+    renderAlgSimulatorStage();
+  });
+
+  $("alg-speed-select")?.addEventListener("change", () => {
+    const tp = $("alg-twisty-player");
+    if (tp) {
+      try { tp.tempoScale = Number($("alg-speed-select").value); } catch {}
+    }
+  });
+
   $("alg-filter-pills").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-cat]"); if (!b) return;
     activeAlgFilter = b.dataset.cat; $("alg-filter-pills").querySelectorAll("button").forEach((btn) => btn.classList.toggle("active", btn === b)); renderAlgs();

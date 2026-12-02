@@ -56,6 +56,19 @@ let timerState = "idle", activeTrigger = null, holdTimeoutId = null, startTime =
 let suppressNextClick = false, toastTimeoutId = null, pbTimeoutId = null;
 let currentScramble = "", prefetchedScramble = null, prefetchedEvent = null, selectedSolveId = null, scramblerLoadPromise = null;
 
+// Reusable Audio Context to bypass mobile restrictions & avoid memory leaks
+let globalAudioCtx = null;
+function getAudioContext() {
+  if (!globalAudioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) globalAudioCtx = new AC();
+  }
+  if (globalAudioCtx && globalAudioCtx.state === "suspended") {
+    globalAudioCtx.resume().catch(() => {});
+  }
+  return globalAudioCtx;
+}
+
 const $ = (id) => document.getElementById(id);
 const appEl = $("app"), bgMediaEl = $("bg-media"), bgDimEl = $("bg-dim"), confettiCanvas = $("confetti-canvas");
 const navTabs = document.querySelectorAll(".nav-tab"), viewTimer = $("view-timer"), viewAlgs = $("view-algs"), viewImprovement = $("view-improvement"), viewGuide = $("view-guide");
@@ -133,6 +146,9 @@ async function init() {
   });
 
   currentScramble = localFallbackScramble(settings.event);
+  scrambleHistory = [currentScramble];
+  historyIndex = 0;
+
   scrambleTextEl.textContent = currentScramble; scrambleStatusEl.textContent = "Connecting WCA..."; previewModeBadge.textContent = "Loading...";
   eventSelect.value = settings.event; trendRangeSelect.value = settings.trendRange;
   applySettingsToUI(); applyThemeToDOM(activeTheme, uploadedBgDataUrl);
@@ -423,12 +439,17 @@ let inspStartTime = null, inspIntervalId = null, inspWarned8 = false, inspWarned
 function playBeep(freq = 880, dur = 0.09) {
   if (!settings.inspectionAudio) return;
   try {
-    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-    const c = new AC(), o = c.createOscillator(), g = c.createGain();
-    o.type = "sine"; o.frequency.value = freq; g.gain.setValueAtTime(0.08, c.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + dur);
-    o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + dur);
-    setTimeout(() => c.close(), 350);
+    const c = getAudioContext();
+    if (!c) return;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(freq, c.currentTime);
+    g.gain.setValueAtTime(0.08, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
+    o.connect(g);
+    g.connect(c.destination);
+    o.start();
+    o.stop(c.currentTime + dur);
   } catch {}
 }
 
@@ -456,21 +477,16 @@ async function generateScramble(eventId) {
 async function loadNextScramble(eventId, isBackwards = false) {
   scrambleStatusEl.textContent = "Generating...";
   
-  // If we are moving backwards, pull from history
   if (isBackwards && historyIndex > 0) {
     historyIndex--;
     currentScramble = scrambleHistory[historyIndex];
-  } 
-  // If moving forwards, either pull from stack or generate new
-  else if (!isBackwards && historyIndex < scrambleHistory.length - 1) {
+  } else if (!isBackwards && historyIndex < scrambleHistory.length - 1) {
     historyIndex++;
     currentScramble = scrambleHistory[historyIndex];
-  } 
-  else {
-    // Generate fresh
+  } else {
     try {
       let r = (prefetchedScramble && prefetchedEvent === eventId) 
-        ? (prefetchedScramble) : await generateScramble(eventId);
+        ? prefetchedScramble : await generateScramble(eventId);
       
       currentScramble = r.text;
       scrambleHistory.push(currentScramble);
@@ -479,6 +495,8 @@ async function loadNextScramble(eventId, isBackwards = false) {
       if (!r.offline) prefetchScramble(eventId);
     } catch (err) {
       currentScramble = localFallbackScramble(eventId);
+      scrambleHistory.push(currentScramble);
+      historyIndex = scrambleHistory.length - 1;
     }
   }
 
@@ -506,7 +524,6 @@ function updateScramblePreview() {
     const puzzle = EVENT_TO_PUZZLE[settings.event] || "3x3x3";
     host.innerHTML = `<twisty-player id="scramble-player" puzzle="${puzzle}" visualization="${dim}" experimental-setup-alg="${currentScramble || ''}" background="none" control-panel="none" hint-facelets="none" camera-latitude-limit="none" experimental-drag-input="auto"></twisty-player>`;
   } else {
-    // Instant 3D SVG preview if cdn.cubing.net is slow or blocked
     const cube = getCubeFromScramble(currentScramble || "");
     host.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${renderIsoCubeSVG(cube, 27, 105, 92, "0 0 210 185")}</div>`;
   }
@@ -530,6 +547,7 @@ function setTimerState(next) {
 }
 
 function startInspection() {
+  getAudioContext();
   clearInterval(inspIntervalId); inspStartTime = performance.now(); inspWarned8 = false; inspWarned12 = false; pendingPenalty = null;
   pbBanner.classList.add("hidden"); lastSolveActions.classList.add("hidden"); setTimerState("inspecting"); updateInspectionDisplay();
   inspIntervalId = setInterval(() => {
@@ -557,6 +575,7 @@ function updateInspectionDisplay() {
 function cancelInspection() { clearInterval(inspIntervalId); inspIntervalId = null; inspStartTime = null; pendingPenalty = null; armingInspTrigger = null; setTimerState("idle"); renderAll(); }
 function beginHold(trig) {
   if (timerState !== "idle" && timerState !== "inspecting") return;
+  getAudioContext();
   activeTrigger = trig; clearTimeout(holdTimeoutId); pbBanner.classList.add("hidden");
   if (settings.holdDelayMs <= 0) { setTimerState("ready"); return; }
   setTimerState("holding"); holdTimeoutId = setTimeout(() => { if (timerState === "holding") setTimerState("ready"); }, settings.holdDelayMs);
@@ -643,11 +662,18 @@ function formatTime(ms, dec = 2) {
   return m > 0 ? `${m}:${String(s).padStart(2, "0")}.${f}` : `${s}.${f}`;
 }
 const formatSolve = (s, dec = 2) => s.penalty === "DNF" ? "DNF" : s.penalty === "+2" ? `${formatTime(getEffectiveMs(s), dec)}+` : formatTime(getEffectiveMs(s), dec);
+
+// Official WCA Regulation 9f2 Compliant Truncated Mean
 function calculateTrimmedAverage(list, size) {
   if (list.length < size) return null;
-  const r = list.slice(-size).map(getEffectiveMs).sort((a, b) => (a === b ? 0 : a < b ? -1 : 1)).slice(1, size - 1);
-  return r.some((t) => t === Infinity) ? Infinity : r.reduce((a, t) => a + t, 0) / r.length;
+  const trimCount = Math.ceil(size * 0.05);
+  const windowSolves = list.slice(-size).map(getEffectiveMs).sort((a, b) => a - b);
+  const dnfCount = windowSolves.filter((t) => t === Infinity).length;
+  if (dnfCount > trimCount) return Infinity;
+  const counted = windowSolves.slice(trimCount, size - trimCount);
+  return counted.reduce((a, t) => a + t, 0) / counted.length;
 }
+
 function calculateSessionMean(list) { const v = list.map(getEffectiveMs).filter((t) => t !== Infinity); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : (list.length ? Infinity : null); }
 function calculateBest(list) { const v = list.map(getEffectiveMs).filter((t) => t !== Infinity); return v.length ? Math.min(...v) : (list.length ? Infinity : null); }
 const getCurrentEventSolves = () => solves.filter((s) => s.event === settings.event);
@@ -985,13 +1011,13 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "ArrowRight") {
     e.preventDefault();
     if (timerState === "idle" || timerState === "stopping") {
-      loadNextScramble(settings.event, false); // Go Forward
+      loadNextScramble(settings.event, false);
     }
   } else if (e.code === "ArrowLeft") {
     e.preventDefault();
     if (timerState === "idle" || timerState === "stopping") {
       if (historyIndex > 0) {
-        loadNextScramble(settings.event, true); // Go Back
+        loadNextScramble(settings.event, true);
       } else {
         showToast("No previous scramble");
       }
@@ -999,9 +1025,8 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// === SECTION A12: KEYBOARD SHORTCUTS ===
+// === KEYBOARD SHORTCUTS (+2, DNF) ===
 window.addEventListener("keydown", (e) => {
-  // Only allow when timer is idle (not solving) and no modals are open
   if (isModalOpen() || timerState !== "idle" || activeTab !== "timer") return;
   if (document.activeElement.tagName === "INPUT") return;
 
@@ -1009,14 +1034,12 @@ window.addEventListener("keydown", (e) => {
   const latest = eventSolves[eventSolves.length - 1];
   if (!latest) return;
 
-  // DNF (press 'd')
   if (e.key.toLowerCase() === 'd') {
     e.preventDefault();
     togglePenalty(latest.id, "DNF");
     showToast(latest.penalty === "DNF" ? "DNF applied" : "Penalty removed");
   }
 
-  // +2 (press '+' or '2')
   if (e.key === '+' || e.key === '2') {
     e.preventDefault();
     togglePenalty(latest.id, "+2");
