@@ -409,7 +409,8 @@ function loadStageSimulator(st) {
     wrap.innerHTML = ""; const tp = document.createElement("twisty-player");
     tp.id = "stage-player"; tp.setAttribute("puzzle", "3x3x3"); tp.setAttribute("visualization", "3D"); tp.setAttribute("background", "none");
     tp.setAttribute("experimental-setup-anchor", "end"); tp.setAttribute("experimental-stickering", st.stickering); tp.setAttribute("alg", st.alg);
-    tp.setAttribute("camera-latitude-limit", "none"); tp.setAttribute("experimental-drag-input", "auto");
+    tp.setAttribute("camera-latitude", "25");
+tp.setAttribute("camera-longitude", "32");
     wrap.appendChild(tp);
   } else { wrap.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${renderIsoCubeSVG(getCubeAtStep(st.alg, 0), 30, 110, 98, "0 0 220 200")}</div>`; }
 }
