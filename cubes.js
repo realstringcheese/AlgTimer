@@ -1,4 +1,4 @@
-// === cubes.js — Virtual Cube & Bluetooth Smart Cube Engines ===
+// === cubes.js — 3D Canvas Speedcube Engine, Virtual Cube & Smart Cube ===
 const $ = (id) => document.getElementById(id);
 const STORAGE_VC_SOLVES_KEY = "algtimer_vc_solves_v1";
 const STORAGE_GAN_MAC_PREFIX = "algtimer_gan_mac_";
@@ -9,6 +9,10 @@ let vcSolves = [];
 // === 54-STICKER CUBE STATE ENGINE ===
 const FACES = ["U", "R", "F", "D", "L", "B"];
 const OFF = { U: 0, R: 9, F: 18, D: 27, L: 36, B: 45 };
+const STICKER_HEX = {
+  U: "#facc15", R: "#ef4444", F: "#22c55e",
+  D: "#f8fafc", L: "#f97316", B: "#3b82f6",
+};
 
 function solvedCube() { return FACES.flatMap((f) => Array(9).fill(f)); }
 function rotCW(c, f) {
@@ -52,8 +56,198 @@ function isSolved(c) {
   return true;
 }
 
+// === BUILT-IN 3D PERSPECTIVE CANVAS CUBE RENDERER ===
+function rotVec(v, axis, ang) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  if (axis === "x") return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
+  if (axis === "y") return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+  return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
+}
+
+class Cube3DCanvas {
+  constructor(container, stateRef) {
+    this.container = container;
+    this.state = stateRef;
+    this.yaw = -0.58;
+    this.pitch = 0.44;
+    this.anim = null;
+    this.animRaf = null;
+    this.dragging = false;
+    this.lastX = 0;
+    this.lastY = 0;
+
+    this.canvas = document.createElement("canvas");
+    this.size = 310;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.canvas.width = this.size * dpr;
+    this.canvas.height = this.size * dpr;
+    this.canvas.style.cssText = `width:${this.size}px;height:${this.size}px;display:block;cursor:grab;touch-action:none;`;
+    this.c2d = this.canvas.getContext("2d");
+    this.c2d.scale(dpr, dpr);
+
+    container.innerHTML = "";
+    container.style.cssText = `width:${this.size}px;height:${this.size}px;display:block;flex-shrink:0;position:relative;z-index:2;`;
+    container.appendChild(this.canvas);
+
+    this.canvas.addEventListener("pointerdown", (e) => {
+      this.dragging = true; this.lastX = e.clientX; this.lastY = e.clientY;
+      this.canvas.style.cursor = "grabbing";
+      this.canvas.setPointerCapture(e.pointerId);
+    });
+    this.canvas.addEventListener("pointermove", (e) => {
+      if (!this.dragging) return;
+      this.yaw += (e.clientX - this.lastX) * 0.01;
+      this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + (e.clientY - this.lastY) * 0.01));
+      this.lastX = e.clientX; this.lastY = e.clientY;
+      this.draw();
+    });
+    this.canvas.addEventListener("pointerup", () => { this.dragging = false; this.canvas.style.cursor = "grab"; });
+    this.canvas.addEventListener("dblclick", () => { this.yaw = -0.58; this.pitch = 0.44; this.draw(); });
+
+    this.draw();
+  }
+
+  setState(stateRef) { this.state = stateRef; this.anim = null; this.draw(); }
+  resetCamera() { this.yaw = -0.58; this.pitch = 0.44; this.draw(); }
+
+  animateMove(tok, durationMs = 75) {
+    if (!tok || typeof tok !== "string") return;
+    let base = tok[0], mod = tok.slice(1);
+    if (mod.startsWith("w")) { base = base.toLowerCase(); mod = mod.slice(1); }
+    const mult = mod.includes("2") ? 2 : mod.includes("'") ? -1 : 1;
+
+    const specs = {
+      R: ["x", (cx) => cx === 1, 1], L: ["x", (cx) => cx === -1, -1], M: ["x", (cx) => cx === 0, -1],
+      r: ["x", (cx) => cx >= 0, 1], l: ["x", (cx) => cx <= 0, -1], x: ["x", () => true, 1],
+      U: ["y", (cx, cy) => cy === 1, 1], D: ["y", (cx, cy) => cy === -1, -1], E: ["y", (cx, cy) => cy === 0, -1],
+      u: ["y", (cx, cy) => cy >= 0, 1], d: ["y", (cx, cy) => cy <= 0, -1], y: ["y", () => true, 1],
+      F: ["z", (cx, cy, cz) => cz === 1, 1], B: ["z", (cx, cy, cz) => cz === -1, -1], S: ["z", (cx, cy, cz) => cz === 0, 1],
+      f: ["z", (cx, cy, cz) => cz >= 0, 1], b: ["z", (cx, cy, cz) => cz <= 0, -1], z: ["z", () => true, 1],
+    };
+    const sp = specs[base];
+    if (!sp) { this.draw(); return; }
+
+    const startAng = sp[2] * mult * (Math.PI / 2);
+    const t0 = performance.now();
+    cancelAnimationFrame(this.animRaf);
+
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / durationMs);
+      const ease = 1 - Math.pow(1 - p, 2);
+      if (p < 1) {
+        this.anim = { axis: sp[0], filter: sp[1], angle: startAng * (1 - ease) };
+        this.draw();
+        this.animRaf = requestAnimationFrame(step);
+      } else {
+        this.anim = null;
+        this.draw();
+      }
+    };
+    this.animRaf = requestAnimationFrame(step);
+  }
+
+  getStickerColor(cx, cy, cz, face) {
+    let r = 0, c = 0;
+    if (face === "U") { r = cz + 1; c = cx + 1; }
+    else if (face === "D") { r = 1 - cz; c = cx + 1; }
+    else if (face === "F") { r = 1 - cy; c = cx + 1; }
+    else if (face === "B") { r = 1 - cy; c = 1 - cx; }
+    else if (face === "R") { r = 1 - cy; c = 1 - cz; }
+    else if (face === "L") { r = 1 - cy; c = cz + 1; }
+    return STICKER_HEX[this.state[OFF[face] + r * 3 + c]] || "#333";
+  }
+
+  draw() {
+    const c2d = this.c2d, sz = this.size, camDist = 7.2, half = sz / 2;
+    c2d.clearRect(0, 0, sz, sz);
+
+    const quads = [];
+    const faceDefs = [
+      { key: "U", n: [0, 1, 0], pts: [[-.49,.5,-.49],[-.49,.5,.49],[.49,.5,.49],[.49,.5,-.49]], match: (x, y) => y === 1 },
+      { key: "D", n: [0, -1, 0], pts: [[-.49,-.5,.49],[-.49,-.5,-.49],[.49,-.5,-.49],[.49,-.5,.49]], match: (x, y) => y === -1 },
+      { key: "F", n: [0, 0, 1], pts: [[-.49,.49,.5],[-.49,-.49,.5],[.49,-.49,.5],[.49,.49,.5]], match: (x, y, z) => z === 1 },
+      { key: "B", n: [0, 0, -1], pts: [[.49,.49,-.5],[.49,-.49,-.5],[-.49,-.49,-.5],[-.49,.49,-.5]], match: (x, y, z) => z === -1 },
+      { key: "R", n: [1, 0, 0], pts: [[.5,.49,.49],[.5,-.49,.49],[.5,-.49,-.49],[.5,.49,-.49]], match: (x) => x === 1 },
+      { key: "L", n: [-1, 0, 0], pts: [[-.5,.49,-.49],[-.5,-.49,-.49],[-.5,-.49,.49],[-.5,.49,.49]], match: (x) => x === -1 },
+    ];
+
+    for (let cx = -1; cx <= 1; cx++) for (let cy = -1; cy <= 1; cy++) for (let cz = -1; cz <= 1; cz++) {
+      if (cx === 0 && cy === 0 && cz === 0) continue;
+      const inSlice = this.anim && this.anim.filter(cx, cy, cz);
+
+      for (const fd of faceDefs) {
+        const isOuter = fd.match(cx, cy, cz);
+        // Only draw inner black faces during a slice turn for performance & solid core look
+        if (!isOuter && !this.anim) continue;
+
+        let n = fd.n;
+        let pts = fd.pts.map((p) => [p[0] + cx, p[1] + cy, p[2] + cz]);
+
+        if (inSlice) {
+          n = rotVec(n, this.anim.axis, this.anim.angle);
+          pts = pts.map((p) => rotVec(p, this.anim.axis, this.anim.angle));
+        }
+
+        // Camera orbit (Yaw around Y, Pitch around X)
+        n = rotVec(rotVec(n, "y", this.yaw), "x", this.pitch);
+        pts = pts.map((p) => rotVec(rotVec(p, "y", this.yaw), "x", this.pitch));
+
+        const mid = [
+          (pts[0][0] + pts[2][0]) / 2,
+          (pts[0][1] + pts[2][1]) / 2,
+          (pts[0][2] + pts[2][2]) / 2,
+        ];
+
+        // Perspective backface cull
+        if (n[0] * (-mid[0]) + n[1] * (-mid[1]) + n[2] * (camDist - mid[2]) <= 0) continue;
+
+        const sticker = isOuter ? this.getStickerColor(cx, cy, cz, fd.key) : null;
+        const shade = Math.min(1, 0.72 + 0.28 * Math.max(0, n[0] * 0.2 + n[1] * 0.55 + n[2] * 0.8));
+        quads.push({ pts, z: mid[2], sticker, shade });
+      }
+    }
+
+    quads.sort((a, b) => a.z - b.z);
+
+    for (const q of quads) {
+      const proj = q.pts.map((v) => {
+        const sc = (sz * 0.215 * camDist) / (camDist - v[2]);
+        return [half + v[0] * sc, half - v[1] * sc];
+      });
+
+      // Draw black plastic cubie face
+      c2d.beginPath();
+      c2d.moveTo(proj[0][0], proj[0][1]);
+      for (let i = 1; i < 4; i++) c2d.lineTo(proj[i][0], proj[i][1]);
+      c2d.closePath();
+      c2d.fillStyle = "#12151c";
+      c2d.fill();
+      c2d.strokeStyle = "#090b0f";
+      c2d.lineWidth = 1;
+      c2d.stroke();
+
+      // Draw glossy colored sticker inset inside the plastic face
+      if (q.sticker) {
+        const mx = (proj[0][0] + proj[2][0]) / 2, my = (proj[0][1] + proj[2][1]) / 2;
+        const sp = proj.map((p) => [mx + (p[0] - mx) * 0.84, my + (p[1] - my) * 0.84]);
+        c2d.beginPath();
+        c2d.moveTo(sp[0][0], sp[0][1]);
+        for (let i = 1; i < 4; i++) c2d.lineTo(sp[i][0], sp[i][1]);
+        c2d.closePath();
+        c2d.fillStyle = q.sticker;
+        c2d.fill();
+
+        if (q.shade < 0.98) {
+          c2d.fillStyle = `rgba(0,0,0,${(1 - q.shade).toFixed(2)})`;
+          c2d.fill();
+        }
+      }
+    }
+  }
+}
+
 // === VIRTUAL CUBE (VC) ===
-let vcState = solvedCube(), vcMode = "idle", vcScramble = "", vcAlg = [];
+let vcState = solvedCube(), vcView = null, vcMode = "idle", vcScramble = "";
 let vcStart = 0, vcRaf = null, vcInspStart = 0, vcInspInt = null, vcMoves = 0, vcPenalty = null;
 
 const VC_KEYMAP = {
@@ -75,50 +269,34 @@ function setVcMode(next) {
 export function mountVcCube(force = false) {
   const frame = document.querySelector("#view-vc .vc-cube-frame") || $("vc-twisty-player")?.parentElement;
   if (!frame) return;
-  frame.style.cssText = "width:300px;height:300px;display:block;flex-shrink:0;position:relative;z-index:1;";
-
-  if (customElements.get("twisty-player")) {
-    const ex = $("vc-twisty-player");
-    if (!force && ex && ex.dataset.mounted === "1" && ex.offsetWidth > 0) return;
-    frame.innerHTML = "";
-    const tp = document.createElement("twisty-player");
-    tp.id = "vc-twisty-player";
-    tp.setAttribute("puzzle", "3x3x3"); tp.setAttribute("visualization", "3D");
-    tp.setAttribute("background", "none"); tp.setAttribute("control-panel", "none");
-    tp.setAttribute("camera-latitude", "26"); tp.setAttribute("camera-longitude", "32");
-    if (vcScramble) tp.setAttribute("experimental-setup-alg", vcScramble);
-    if (vcAlg.length) tp.setAttribute("alg", vcAlg.join(" "));
-    tp.style.cssText = "width:300px;height:300px;display:block;";
-    tp.dataset.mounted = "1";
-    frame.appendChild(tp);
-    try { tp.tempoScale = Number($("vc-speed-select")?.value || 5); if (vcAlg.length) tp.jumpToEnd?.(); } catch {}
+  if (!vcView || force || !frame.contains(vcView.canvas)) {
+    vcView = new Cube3DCanvas(frame, vcState);
   } else {
-    frame.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${ctx.renderIsoCubeSVG(vcState, 40, 140, 125, "0 0 280 250")}</div>`;
-    customElements.whenDefined("twisty-player").then(() => { if (ctx.getActiveTab() === "vc") mountVcCube(true); });
+    vcView.setState(vcState);
   }
 }
 
 function resetVc() {
   clearInterval(vcInspInt); vcInspInt = null; cancelAnimationFrame(vcRaf); vcRaf = null;
-  vcState = solvedCube(); vcScramble = ""; vcAlg = []; vcMoves = 0; vcPenalty = null;
+  vcState = solvedCube(); vcScramble = ""; vcMoves = 0; vcPenalty = null;
   setVcMode("idle");
   if ($("vc-timer-display")) $("vc-timer-display").textContent = ctx.formatTime(0, ctx.getSettings().decimals);
   if ($("vc-live-tps")) $("vc-live-tps").textContent = "0.0";
   if ($("vc-live-moves")) $("vc-live-moves").textContent = "0";
   if ($("vc-scramble-text")) $("vc-scramble-text").textContent = "Press SPACE to scramble";
-  mountVcCube(true);
+  if (vcView) vcView.setState(vcState); else mountVcCube(true);
 }
 
 async function scrambleVc() {
   clearInterval(vcInspInt); vcInspInt = null; cancelAnimationFrame(vcRaf); vcRaf = null;
   const res = await ctx.generateScramble("333");
-  vcScramble = res.text; vcAlg = []; vcState = solvedCube();
+  vcScramble = res.text; vcState = solvedCube();
   vcScramble.trim().split(/\s+/).filter(Boolean).forEach((t) => applyToken(vcState, t));
   vcMoves = 0; vcPenalty = null;
   if ($("vc-scramble-text")) $("vc-scramble-text").textContent = vcScramble;
   if ($("vc-live-tps")) $("vc-live-tps").textContent = "0.0";
   if ($("vc-live-moves")) $("vc-live-moves").textContent = "0";
-  mountVcCube(true);
+  if (vcView) vcView.setState(vcState); else mountVcCube(true);
 
   if ($("vc-insp-toggle")?.checked) {
     setVcMode("inspecting"); vcInspStart = performance.now();
@@ -138,18 +316,11 @@ async function scrambleVc() {
 
 function turnVc(move) {
   const isRot = ["x", "y", "z"].includes(move[0]);
-  applyToken(vcState, move); vcAlg.push(move);
-  const tp = $("vc-twisty-player");
-  if (tp && customElements.get("twisty-player")) {
-    try {
-      tp.tempoScale = Number($("vc-speed-select")?.value || 5);
-      if (typeof tp.experimentalAddMove === "function") tp.experimentalAddMove(move, { cancel: false });
-      else { tp.alg = vcAlg.join(" "); tp.jumpToEnd?.(); }
-    } catch { try { tp.alg = vcAlg.join(" "); tp.jumpToEnd?.(); } catch {} }
-  } else {
-    const frame = document.querySelector("#view-vc .vc-cube-frame");
-    if (frame) frame.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${ctx.renderIsoCubeSVG(vcState, 40, 140, 125, "0 0 280 250")}</div>`;
-  }
+  applyToken(vcState, move);
+  const spd = Number($("vc-speed-select")?.value || 5);
+  const dur = spd >= 9 ? 25 : spd >= 5 ? 65 : 130;
+  if (!vcView) mountVcCube(true);
+  vcView?.animateMove(move, dur);
 
   if ((vcMode === "ready" || vcMode === "inspecting") && !isRot) {
     vcPenalty = null;
@@ -220,10 +391,10 @@ export function renderVcStatsAndHistory() {
   `).join("");
 }
 
-// === SMART CUBE (GAN DECRYPTION + GOCUBE + VIRTUAL) ===
+// === SMART CUBE (GAN + GOCUBE + VIRTUAL) ===
 let smartConn = null, smartScramble = [], smartIdx = 0, smartMistakes = [], smartMode = "scrambling";
-let smartStart = 0, smartMoves = [], smartRaf = null, smartVirtual = false, smartState = solvedCube(), smartAlg = [];
-let smartStats = [];
+let smartStart = 0, smartMoves = [], smartRaf = null, smartVirtual = false;
+let smartState = solvedCube(), smartView = null, smartStats = [];
 
 function getSmartFrame() {
   return (
@@ -236,33 +407,19 @@ function getSmartFrame() {
 export function mountSmartCube(force = false) {
   const frame = getSmartFrame();
   if (!frame) return;
-  frame.style.cssText = "width:300px;height:300px;display:block;flex-shrink:0;position:relative;z-index:1;";
-
-  if (customElements.get("twisty-player")) {
-    const ex = $("smart-twisty-player");
-    if (!force && ex && ex.dataset.mounted === "1" && ex.offsetWidth > 0) return;
-    frame.innerHTML = "";
-    const tp = document.createElement("twisty-player");
-    tp.id = "smart-twisty-player";
-    tp.setAttribute("puzzle", "3x3x3"); tp.setAttribute("visualization", "3D");
-    tp.setAttribute("background", "none"); tp.setAttribute("control-panel", "none");
-    tp.setAttribute("camera-latitude", "24"); tp.setAttribute("camera-longitude", "32");
-    if (smartAlg.length) tp.setAttribute("alg", smartAlg.join(" "));
-    tp.style.cssText = "width:300px;height:300px;display:block;";
-    tp.dataset.mounted = "1";
-    frame.appendChild(tp);
-    try { tp.tempoScale = 6; if (smartAlg.length) tp.jumpToEnd?.(); } catch {}
+  if (!smartView || force || !frame.contains(smartView.canvas)) {
+    smartView = new Cube3DCanvas(frame, smartState);
   } else {
-    frame.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${ctx.renderIsoCubeSVG(smartState, 38, 140, 125, "0 0 280 250")}</div>`;
-    customElements.whenDefined("twisty-player").then(() => { if (ctx.getActiveTab() === "smart") mountSmartCube(true); });
+    smartView.setState(smartState);
   }
 }
 
 function resetSmartTracker() {
   const sc = ctx.getCurrentScramble() || "";
   smartScramble = sc.trim().split(/\s+/).filter(Boolean);
-  smartIdx = 0; smartMistakes = []; smartMode = "scrambling"; smartMoves = []; smartAlg = [];
+  smartIdx = 0; smartMistakes = []; smartMode = "scrambling"; smartMoves = [];
   smartState = solvedCube();
+  if (smartView) smartView.setState(smartState);
   renderSmartGuide();
 }
 
@@ -305,20 +462,10 @@ function renderSmartSidebarStats() {
 
 function onSmartTurn(move) {
   if (!move || typeof move !== "string") return;
-  applyToken(smartState, move); smartAlg.push(move);
+  applyToken(smartState, move);
+  if (!smartView) mountSmartCube(true);
+  smartView?.animateMove(move, 70);
   if ($("smart-conn-status")) $("smart-conn-status").textContent = `Live • Last: ${move}`;
-
-  const tp = $("smart-twisty-player");
-  if (tp && customElements.get("twisty-player")) {
-    try {
-      tp.tempoScale = 6;
-      if (typeof tp.experimentalAddMove === "function") tp.experimentalAddMove(move, { cancel: false });
-      else { tp.alg = smartAlg.join(" "); tp.jumpToEnd?.(); }
-    } catch { try { tp.alg = smartAlg.join(" "); tp.jumpToEnd?.(); } catch {} }
-  } else if (ctx.getActiveTab() === "smart") {
-    const frame = getSmartFrame();
-    if (frame) frame.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${ctx.renderIsoCubeSVG(smartState, 38, 140, 125, "0 0 280 250")}</div>`;
-  }
 
   const inv = (m) => m.endsWith("2") ? m : m.endsWith("'") ? m.slice(0, -1) : m + "'";
   if (smartMode === "scrambling") {
@@ -364,13 +511,12 @@ function onSmartTurn(move) {
       }
       ctx.loadNextScramble("333").then(() => {
         if ($("smart-scramble-text")) $("smart-scramble-text").textContent = ctx.getCurrentScramble();
-        resetSmartTracker(); mountSmartCube(true);
+        resetSmartTracker();
       });
     }
   }
 }
 
-// === GAN MAC ADDRESS PROVIDER & CONNECTION ===
 async function connectGan() {
   if (!navigator.bluetooth) { ctx.showToast("Web Bluetooth requires Chrome or Edge."); return; }
   try {
@@ -381,10 +527,10 @@ async function connectGan() {
       const key = STORAGE_GAN_MAC_PREFIX + (device.name || "gan");
       let mac = localStorage.getItem(key);
       if (mac) return mac;
-      if (!isFallbackCall) return null; // Try automatic BLE advertisement first
+      if (!isFallbackCall) return null;
       mac = prompt(
         `Enter the Bluetooth MAC Address for ${device.name || "your GAN cube"} (XX:XX:XX:XX:XX:XX).\n\n` +
-        `Open chrome://bluetooth-internals/#devices in another tab to find it, or check the sticker on your GAN box:`,
+        `Find it in Chrome at chrome://bluetooth-internals/#devices or on your GAN box sticker:`,
         "CF:30:16:02:AB:CD"
       );
       if (mac && /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(mac.trim())) {
@@ -407,6 +553,12 @@ async function connectGan() {
       if (ev.type === "MOVE") {
         const moveStr = typeof ev.move === "string" ? ev.move : ev.move?.move;
         if (moveStr) onSmartTurn(moveStr);
+      } else if (ev.type === "GYRO" && ev.quaternion && smartView && !smartView.dragging) {
+        const q = ev.quaternion;
+        const sinp = 2 * (q.w * q.y - q.z * q.x);
+        smartView.pitch = Math.abs(sinp) >= 1 ? Math.sign(sinp) * 1.4 : Math.asin(sinp);
+        smartView.yaw = -Math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
+        smartView.draw();
       } else if (ev.type === "BATTERY" && $("smart-battery-badge")) {
         $("smart-battery-badge").textContent = `${ev.batteryLevel}%`;
         $("smart-battery-badge").classList.remove("hidden");
@@ -467,7 +619,6 @@ export function initCubes(context) {
   $("vc-solve-list")?.addEventListener("click", (e) => { const d = e.target.closest("button[data-vcdel]"); if (d) { vcSolves = vcSolves.filter((s) => s.id !== d.dataset.vcdel); localStorage.setItem(STORAGE_VC_SOLVES_KEY, JSON.stringify(vcSolves)); renderVcStatsAndHistory(); } });
   renderVcStatsAndHistory();
 
-  // Wire Smart Cube buttons + inject GoCube & Reset MAC helpers cleanly
   const discBox = $("smart-disconnected-box");
   if (discBox && !$("smart-gocube-btn")) {
     const goBtn = document.createElement("button");
@@ -491,8 +642,8 @@ export function initCubes(context) {
     try { smartConn?.disconnect?.(); } catch {}
     smartConn = null; $("smart-disconnected-box")?.classList.remove("hidden"); $("smart-connected-box")?.classList.add("hidden"); $("smart-battery-badge")?.classList.add("hidden"); ctx.showToast("Cube disconnected");
   });
-  $("smart-new-scramble-btn")?.addEventListener("click", () => ctx.loadNextScramble("333").then(() => { if ($("smart-scramble-text")) $("smart-scramble-text").textContent = ctx.getCurrentScramble(); resetSmartTracker(); mountSmartCube(true); }));
-  $("smart-reset-cube-btn")?.addEventListener("click", () => { resetSmartTracker(); mountSmartCube(true); ctx.showToast("View reset"); });
+  $("smart-new-scramble-btn")?.addEventListener("click", () => ctx.loadNextScramble("333").then(() => { if ($("smart-scramble-text")) $("smart-scramble-text").textContent = ctx.getCurrentScramble(); resetSmartTracker(); }));
+  $("smart-reset-cube-btn")?.addEventListener("click", () => { smartView?.resetCamera(); resetSmartTracker(); ctx.showToast("View reset"); });
   $("smart-virtual-btn")?.addEventListener("click", () => { smartVirtual = !smartVirtual; $("smart-virtual-btn").classList.toggle("active", smartVirtual); ctx.showToast(smartVirtual ? "Keyboard mode on: U, D, L, R, F, B" : "Keyboard mode off"); resetSmartTracker(); });
   window.addEventListener("keydown", (e) => {
     if (!smartVirtual || ctx.getActiveTab() !== "smart") return;
