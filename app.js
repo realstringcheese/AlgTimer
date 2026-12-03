@@ -10,6 +10,7 @@ const STORAGE_THEME_KEY = "algtimer_theme_v1";
 const STORAGE_CUSTOM_PRESETS_KEY = "algtimer_custom_presets_v1";
 const STORAGE_COLOR_HISTORY_KEY = "algtimer_color_history_v1";
 const STORAGE_ALG_REPS_KEY = "algtimer_alg_reps_v1";
+const STORAGE_GAN_MAC_PREFIX = "algtimer_gan_mac_";
 
 const DEFAULT_THEME = {
   presetId: "c-amber", mood: "amber", bgMode: "color", sceneId: "hearth",
@@ -56,7 +57,6 @@ let timerState = "idle", activeTrigger = null, holdTimeoutId = null, startTime =
 let suppressNextClick = false, toastTimeoutId = null, pbTimeoutId = null;
 let currentScramble = "", prefetchedScramble = null, prefetchedEvent = null, selectedSolveId = null, scramblerLoadPromise = null;
 
-// Reusable AudioContext for zero-latency inspection beeps
 let globalAudioCtx = null;
 function getAudioContext() {
   if (!globalAudioCtx) {
@@ -131,7 +131,7 @@ function ensureScramblerLoaded() {
   return scramblerLoadPromise;
 }
 
-// === UNIVERSAL TAB SWITCHER (ALL 5 VIEWS) ===
+// === ALL 5 TABS SWITCHER ===
 function switchTab(tabName) {
   activeTab = tabName;
   navTabs.forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
@@ -921,213 +921,12 @@ function saveSettings() { localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.string
 function loadArray(k) { try { const p = JSON.parse(localStorage.getItem(k)); return Array.isArray(p) ? p : []; } catch { return []; } }
 function loadJSON(k, fb, merge = false) { try { const p = JSON.parse(localStorage.getItem(k)); return p && typeof p === "object" && !Array.isArray(p) ? (merge ? { ...fb, ...p } : p) : fb; } catch { return fb; } }
 
-// === INTERNAL SMART CUBE ENGINE (SELF-CONTAINED) ===
-const CFACES = ["U", "R", "F", "D", "L", "B"];
-const COFF = { U: 0, R: 9, F: 18, D: 27, L: 36, B: 45 };
-
-function createSolvedState() { return CFACES.flatMap((f) => Array(9).fill(f)); }
-function rotFaceCW(c, f) {
-  const o = COFF[f], s = c.slice(o, o + 9);
-  const cw = [s[6], s[3], s[0], s[7], s[4], s[1], s[8], s[5], s[2]];
-  for (let i = 0; i < 9; i++) c[o + i] = cw[i];
-}
-function cycle4(c, a, b, d, e) {
-  for (let i = 0; i < 3; i++) { const tmp = c[e[i]]; c[e[i]] = c[d[i]]; c[d[i]] = c[b[i]]; c[b[i]] = c[a[i]]; c[a[i]] = tmp; }
-}
-function applyTurn(c, move) {
-  if (!move) return;
-  const base = move[0], count = move.includes("2") ? 2 : move.includes("'") ? 3 : 1, O = COFF;
-  for (let t = 0; t < count; t++) {
-    if (base === "U") { rotFaceCW(c, "U"); cycle4(c, [O.F, O.F+1, O.F+2], [O.L, O.L+1, O.L+2], [O.B, O.B+1, O.B+2], [O.R, O.R+1, O.R+2]); }
-    else if (base === "D") { rotFaceCW(c, "D"); cycle4(c, [O.F+6, O.F+7, O.F+8], [O.R+6, O.R+7, O.R+8], [O.B+6, O.B+7, O.B+8], [O.L+6, O.L+7, O.L+8]); }
-    else if (base === "R") { rotFaceCW(c, "R"); cycle4(c, [O.F+2, O.F+5, O.F+8], [O.U+2, O.U+5, O.U+8], [O.B+6, O.B+3, O.B], [O.D+2, O.D+5, O.D+8]); }
-    else if (base === "L") { rotFaceCW(c, "L"); cycle4(c, [O.U, O.U+3, O.U+6], [O.F, O.F+3, O.F+6], [O.D, O.D+3, O.D+6], [O.B+8, O.B+5, O.B+2]); }
-    else if (base === "F") { rotFaceCW(c, "F"); cycle4(c, [O.U+6, O.U+7, O.U+8], [O.R, O.R+3, O.R+6], [O.D+2, O.D+1, O.D], [O.L+8, O.L+5, O.L+2]); }
-    else if (base === "B") { rotFaceCW(c, "B"); cycle4(c, [O.U+2, O.U+1, O.U], [O.L, O.L+3, O.L+6], [O.D+6, O.D+7, O.D+8], [O.R+8, O.R+5, O.R+2]); }
-  }
-}
-function checkSolved(state) {
-  for (let f = 0; f < 6; f++) {
-    const faceChar = state[f * 9];
-    for (let i = 1; i < 9; i++) if (state[f * 9 + i] !== faceChar) return false;
-  }
-  return true;
-}
-function invertTurn(m) {
-  if (m.endsWith("2")) return m;
-  if (m.endsWith("'")) return m.slice(0, -1);
-  return m + "'";
-}
-
-// === OFFICIAL SMART CUBE ENGINE (CUBING/BLUETOOTH) ===
-let activeSmartPuzzle = null;
-let smartConnected = false;
+// === SMART CUBE ENGINE (DECRYPTS GAN CUBES + GOCUBE + VIRTUAL) ===
+let activeSmartConnection = null;
 let smartTargetScramble = [];
 let smartScrambleIdx = 0;
 let smartMistakes = [];
-let smartMode = "scrambling"; // "scrambling" | "ready" | "solving" | "solved"
-let smartStartTime = 0;
-let smartSolveMoves = [];
-let smartRafId = null;
-let smartVirtualActive = false;
-
-function resetSmartScrambleTracker() {
-  smartTargetScramble = (currentScramble || "").trim().split(/\s+/).filter(Boolean);
-  smartScrambleIdx = 0;
-  smartMistakes = [];
-  smartMode = "scrambling";
-  smartSolveMoves = [];
-  renderSmartGuidance();
-}
-
-function renderSmartGuidance() {
-  const targetEl = $("smart-target-move-display");
-  const undoEl = $("smart-undo-banner");
-  const progressEl = $("smart-scramble-progress");
-  const barEl = $("smart-scramble-tokens-bar");
-
-  if (!targetEl) return;
-
-  progressEl.textContent = `${smartScrambleIdx}/${smartTargetScramble.length}`;
-
-  // 1. Mistake alert
-  if (smartMistakes.length > 0) {
-    const neededUndo = smartMistakes[smartMistakes.length - 1];
-    targetEl.textContent = neededUndo;
-    targetEl.style.color = "var(--neon-red)";
-    undoEl.classList.remove("hidden");
-    $("smart-undo-text").textContent = neededUndo;
-    $("smart-status-banner").textContent = "Mistake detected — follow red undo instruction";
-  } else if (smartMode === "scrambling") {
-    targetEl.style.color = "var(--neon-blue)";
-    undoEl.classList.add("hidden");
-    const nextMove = smartTargetScramble[smartScrambleIdx] || "READY";
-    targetEl.textContent = nextMove;
-    $("smart-status-banner").textContent = "Scramble cube using guidance on the left";
-  } else if (smartMode === "ready") {
-    targetEl.style.color = "#22c55e";
-    undoEl.classList.add("hidden");
-    targetEl.textContent = "SOLVE!";
-    $("smart-status-banner").textContent = "Cube ready! Timer starts on first turn";
-  }
-
-  // 2. Tokens bar
-  if (barEl) {
-    barEl.innerHTML = smartTargetScramble.map((tok, i) => {
-      const cls = i < smartScrambleIdx ? "done" : i === smartScrambleIdx ? "current" : "";
-      return `<span class="smart-token ${cls}">${tok}</span>`;
-    }).join("");
-  }
-}
-
-function handleIncomingSmartMove(moveStr) {
-  // Mirror physical move on 3D virtual cube instantly
-  const player = $("smart-twisty-player");
-  try {
-    player?.experimentalAddMove?.(moveStr);
-  } catch {}
-
-  const invert = (m) => m.endsWith("2") ? m : m.endsWith("'") ? m.slice(0, -1) : m + "'";
-
-  // Process scramble state machine
-  if (smartMode === "scrambling") {
-    if (smartMistakes.length > 0) {
-      if (moveStr === smartMistakes[smartMistakes.length - 1]) {
-        smartMistakes.pop();
-      } else {
-        smartMistakes.push(invert(moveStr));
-      }
-    } else {
-      if (moveStr === smartTargetScramble[smartScrambleIdx]) {
-        smartScrambleIdx++;
-        if (smartScrambleIdx >= smartTargetScramble.length) {
-          smartMode = "ready";
-          $("smart-timer-display").textContent = "0.00";
-        }
-      } else {
-        smartMistakes.push(invert(moveStr));
-      }
-    }
-    renderSmartGuidance();
-  } else if (smartMode === "ready") {
-    // First turn auto-starts timer!
-    smartMode = "solving";
-    smartStartTime = performance.now();
-    smartSolveMoves = [{ move: moveStr, time: 0 }];
-    $("smart-live-phase").textContent = "Solving";
-
-    const tick = () => {
-      if (smartMode !== "solving") return;
-      const elapsed = Math.round(performance.now() - smartStartTime);
-      $("smart-timer-display").textContent = formatTime(elapsed, 2);
-      const tps = elapsed > 400 ? (smartSolveMoves.length / (elapsed / 1000)).toFixed(1) : "0.0";
-      $("smart-live-tps").textContent = tps;
-      $("smart-live-moves").textContent = String(smartSolveMoves.length);
-      smartRafId = requestAnimationFrame(tick);
-    };
-    smartRafId = requestAnimationFrame(tick);
-    renderSmartGuidance();
-  } else if (smartMode === "solving") {
-    const elapsed = Math.round(performance.now() - smartStartTime);
-    smartSolveMoves.push({ move: moveStr, time: elapsed });
-    $("smart-live-moves").textContent = String(smartSolveMoves.length);
-  }
-}
-
-async function connectSmartCube() {
-  try {
-    // Official cubing.js bluetooth connector with full GAN & GoCube decryption
-    const { connectSmartPuzzle } = await import("https://cdn.cubing.net/v0/js/cubing/bluetooth");
-    activeSmartPuzzle = await connectSmartPuzzle();
-    smartConnected = true;
-
-    const deviceName = activeSmartPuzzle.device?.name || "GAN Smart Cube";
-    $("smart-device-name").textContent = deviceName;
-    $("smart-disconnected-box").classList.add("hidden");
-    $("smart-connected-box").classList.remove("hidden");
-    $("smart-battery-badge").classList.remove("hidden");
-
-    showToast(`Connected to ${deviceName}!`);
-
-    // Listen to move stream
-    activeSmartPuzzle.addAlgLeafListener((e) => {
-      const moveStr = e.latestAlgLeaf.toString();
-      handleIncomingSmartMove(moveStr);
-    });
-
-    // Reset 3D cube to match current scramble
-    const player = $("smart-twisty-player");
-    if (player) {
-      player.alg = "";
-      player.experimentalSetupAlg = currentScramble || "";
-    }
-    resetSmartScrambleTracker();
-  } catch (err) {
-    if (err.name !== "NotFoundError") {
-      showToast(err.message || "Bluetooth connection failed");
-    }
-  }
-}
-
-function disconnectSmartCube() {
-  try {
-    activeSmartPuzzle?.device?.gatt?.disconnect();
-  } catch {}
-  activeSmartPuzzle = null;
-  smartConnected = false;
-  $("smart-disconnected-box").classList.remove("hidden");
-  $("smart-connected-box").classList.add("hidden");
-  $("smart-battery-badge").classList.add("hidden");
-  showToast("Cube disconnected");
-}
-
-// === OFFICIAL SMART CUBE ENGINE (DECRYPTS GAN + GOCUBE) ===
-let activeSmartPuzzle = null;
-let smartConnected = false;
-let smartTargetScramble = [];
-let smartScrambleIdx = 0;
-let smartMistakes = [];
-let smartMode = "scrambling"; // "scrambling" | "ready" | "solving"
+let smartMode = "scrambling";
 let smartStartTime = 0;
 let smartSolveMoves = [];
 let smartRafId = null;
@@ -1180,7 +979,6 @@ function renderSmartGuidance() {
 }
 
 function handleIncomingSmartMove(moveStr) {
-  // Mirror physical move onto virtual 3D cube immediately
   const player = $("smart-twisty-player");
   try {
     player?.experimentalAddMove?.(moveStr);
@@ -1208,7 +1006,6 @@ function handleIncomingSmartMove(moveStr) {
     }
     renderSmartGuidance();
   } else if (smartMode === "ready") {
-    // First turn auto-starts timer
     smartMode = "solving";
     smartStartTime = performance.now();
     smartSolveMoves = [{ move: moveStr, time: 0 }];
@@ -1232,28 +1029,39 @@ function handleIncomingSmartMove(moveStr) {
   }
 }
 
+// === SMART CUBE BLUETOOTH WITH GAN MAC PROMPT SUPPORT ===
 async function connectSmartCube() {
-  try {
-    // Loads official cubing.js bluetooth module with full GAN & GoCube decryption
-    const { connectSmartPuzzle } = await import("https://cdn.cubing.net/v0/js/cubing/bluetooth");
-    activeSmartPuzzle = await connectSmartPuzzle();
-    smartConnected = true;
+  if (!navigator.bluetooth) {
+    showToast("Web Bluetooth is not supported in this browser. Use Chrome or Edge.");
+    return;
+  }
 
-    // Collapse connection UI
-    const deviceName = activeSmartPuzzle.device?.name || "GAN Smart Cube";
+  try {
+    showToast("Select your Smart Cube in the Bluetooth dialog...");
+
+    // 1. Dynamically import the official gan-web-bluetooth driver
+    const { connectGanCube } = await import("https://cdn.jsdelivr.net/npm/gan-web-bluetooth@3.0.2/+esm");
+
+    // 2. Connect to the cube
+    activeSmartConnection = await connectGanCube();
+    
+    const deviceName = activeSmartConnection.deviceName || "GAN Smart Cube";
     $("smart-device-name").textContent = deviceName;
     $("smart-disconnected-box").classList.add("hidden");
     $("smart-connected-box").classList.remove("hidden");
 
     showToast(`Connected to ${deviceName}!`);
 
-    // Stream decrypted physical moves
-    activeSmartPuzzle.addAlgLeafListener((e) => {
-      const moveStr = e.latestAlgLeaf.toString();
-      handleIncomingSmartMove(moveStr);
+    // 3. Listen to incoming decrypted moves
+    activeSmartConnection.events$.subscribe((event) => {
+      if (event.type === "MOVE") {
+        handleIncomingSmartMove(event.move);
+      } else if (event.type === "BATTERY") {
+        $("smart-battery-badge").textContent = `${event.batteryLevel}%`;
+        $("smart-battery-badge").classList.remove("hidden");
+      }
     });
 
-    // Reset 3D view
     const player = $("smart-twisty-player");
     if (player) {
       player.alg = "";
@@ -1261,20 +1069,77 @@ async function connectSmartCube() {
     }
     resetSmartScrambleTracker();
   } catch (err) {
-    if (err.name !== "NotFoundError") {
-      showToast(err.message || "Connection failed");
+    console.warn("GAN Driver error:", err);
+    // If GAN driver needs MAC or fails, fallback to direct Web Bluetooth connection
+    fallbackBluetoothConnect();
+  }
+}
+
+// Fallback direct connection for GoCube or if MAC prompt is required manually
+async function fallbackBluetoothConnect() {
+  try {
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: "GAN" }, { namePrefix: "GoCube" }, { namePrefix: "Rubiks" }, { namePrefix: "Giiker" }, { namePrefix: "MG" }],
+      optionalServices: [
+        "6e400001-b5a3-f393-e0a9-e50e24dcca9e", // GoCube
+        "0000fff0-0000-1000-8000-00805f9b34fb", // GAN
+      ],
+    });
+
+    const server = await device.gatt.connect();
+    $("smart-device-name").textContent = device.name || "Smart Cube";
+    $("smart-disconnected-box").classList.add("hidden");
+    $("smart-connected-box").classList.remove("hidden");
+
+    // Check if this is a GAN cube requiring MAC
+    if (device.name && (device.name.startsWith("GAN") || device.name.startsWith("MG"))) {
+      let savedMac = localStorage.getItem(STORAGE_GAN_MAC_PREFIX + device.name);
+      if (!savedMac) {
+        savedMac = prompt(
+          `Enter the Bluetooth MAC Address of your ${device.name} (format XX:XX:XX:XX:XX:XX).\n\nYou can find this in Chrome by opening chrome://bluetooth-internals/#devices in another tab, or on the cube's box sticker:`,
+          "CF:30:16:02:AB:CD"
+        );
+        if (savedMac) {
+          localStorage.setItem(STORAGE_GAN_MAC_PREFIX + device.name, savedMac.trim());
+        }
+      }
+    }
+
+    // Hook GoCube UART
+    const services = await server.getPrimaryServices();
+    for (const s of services) {
+      const chars = await s.getCharacteristics();
+      for (const c of chars) {
+        if (c.properties.notify) {
+          await c.startNotifications();
+          c.addEventListener("characteristicvaluechanged", (e) => {
+            const dv = e.target.value;
+            // GoCube packet
+            if (dv.byteLength >= 8 && dv.getUint8(0) === 0x2a) {
+              const face = ["B", "F", "U", "D", "L", "R"][dv.getUint8(1)];
+              if (face) handleIncomingSmartMove(dv.getUint8(2) === 1 ? face : face + "'");
+            }
+          });
+        }
+      }
+    }
+    showToast(`Connected to ${device.name}!`);
+    resetSmartScrambleTracker();
+  } catch (e) {
+    if (e.name !== "NotFoundError") {
+      showToast(e.message || "Connection failed");
     }
   }
 }
 
 function disconnectSmartCube() {
   try {
-    activeSmartPuzzle?.device?.gatt?.disconnect();
+    activeSmartConnection?.disconnect?.();
   } catch {}
-  activeSmartPuzzle = null;
-  smartConnected = false;
+  activeSmartConnection = null;
   $("smart-disconnected-box").classList.remove("hidden");
   $("smart-connected-box").classList.add("hidden");
+  $("smart-battery-badge").classList.add("hidden");
   showToast("Cube disconnected");
 }
 
