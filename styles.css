@@ -584,13 +584,21 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance
   width: 100%;
 }
 
-.smart-cube-frame {
-  width: 320px;
-  height: 320px;
-  display: grid;
-  place-items: center;
+.smart-cube-frame,
+.vc-cube-frame {
+  position: relative;
+  z-index: 1;
+  width: min(340px, 42vh);
+  height: min(340px, 42vh);
+  min-width: 240px;
+  min-height: 240px;
+  display: block;
 }
-.smart-cube-frame twisty-player {
+
+.smart-cube-frame twisty-player,
+.vc-cube-frame twisty-player,
+.smart-cube-frame svg,
+.vc-cube-frame svg {
   width: 100%;
   height: 100%;
   display: block;

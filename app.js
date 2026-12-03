@@ -171,7 +171,6 @@ function switchTab(tabName) {
   activeTab = tabName;
   navTabs.forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
 
-  // Ensure the group containing the switched tab expands automatically
   navGroups.forEach((grp) => {
     if (grp.querySelector(`.nav-tab[data-tab="${tabName}"]`)) {
       grp.classList.add("open");
@@ -188,7 +187,12 @@ function switchTab(tabName) {
   if (viewVc) viewVc.classList.toggle("hidden", tabName !== "vc");
 
   onTrainerTabVisible(tabName);
-  if (tabName === "vc") renderVcStatsAndHistory();
+  if (tabName === "vc") {
+    renderVcStatsAndHistory();
+    requestAnimationFrame(() => mountVcCube());
+  } else if (tabName === "smart") {
+    requestAnimationFrame(() => mountSmartCube());
+  }
 }
 
 async function init() {
@@ -1148,7 +1152,9 @@ function vcIsSolved(c) {
 let vcCubeState = vcSolvedCube();
 let vcStateMode = "idle"; // "idle" | "inspecting" | "ready" | "solving" | "solved"
 let vcScrambleStr = "";
+let vcAlgHistory = [];
 let vcStartTime = 0, vcRafId = null, vcInspStart = 0, vcInspInterval = null, vcMoveCount = 0;
+let vcPendingPenalty = null;
 
 const VC_KEYMAP = {
   KeyI: "R", KeyK: "R'", KeyD: "L", KeyE: "L'", KeyJ: "U", KeyF: "U'",
@@ -1168,32 +1174,96 @@ function setVcStateMode(next) {
   }
 }
 
-function renderVcVisual() {
-  const tp = $("vc-twisty-player"), svgEl = $("vc-svg-fallback");
-  if (!tp || !svgEl) return;
+function mountVcCube(force = false) {
+  const frame = document.querySelector("#view-vc .vc-cube-frame");
+  if (!frame) return;
+
   if (customElements.get("twisty-player")) {
-    svgEl.classList.add("hidden");
-    tp.classList.remove("hidden");
+    const existing = $("vc-twisty-player");
+    if (!force && existing && existing.dataset.mounted === "1" && existing.offsetWidth > 0) return;
+
+    frame.innerHTML = "";
+    const tp = document.createElement("twisty-player");
+    tp.id = "vc-twisty-player";
+    tp.setAttribute("puzzle", "3x3x3");
+    tp.setAttribute("visualization", "3D");
+    tp.setAttribute("background", "none");
+    tp.setAttribute("control-panel", "none");
+    tp.setAttribute("camera-latitude", "26");
+    tp.setAttribute("camera-longitude", "32");
+    tp.style.width = "100%";
+    tp.style.height = "100%";
+    tp.style.display = "block";
+    tp.dataset.mounted = "1";
+    frame.appendChild(tp);
+
+    try {
+      tp.tempoScale = Number($("vc-speed-select")?.value || 5);
+      tp.experimentalSetupAlg = vcScrambleStr || "";
+      tp.alg = vcAlgHistory.join(" ");
+      if (vcAlgHistory.length) tp.jumpToEnd?.();
+    } catch {}
   } else {
-    tp.classList.add("hidden");
-    svgEl.classList.remove("hidden");
-    svgEl.innerHTML = renderIsoCubeSVG(vcCubeState, 38, 130, 115, "0 0 260 230");
+    frame.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${renderIsoCubeSVG(vcCubeState, 40, 140, 125, "0 0 280 250")}</div>`;
+    customElements.whenDefined("twisty-player").then(() => {
+      if (activeTab === "vc") mountVcCube(true);
+    });
   }
+}
+
+function mountSmartCube(force = false) {
+  const frame = document.querySelector("#view-smart .smart-cube-frame");
+  if (!frame) return;
+
+  if (customElements.get("twisty-player")) {
+    const existing = $("smart-twisty-player");
+    if (!force && existing && existing.dataset.mounted === "1" && existing.offsetWidth > 0) return;
+
+    frame.innerHTML = "";
+    const tp = document.createElement("twisty-player");
+    tp.id = "smart-twisty-player";
+    tp.setAttribute("puzzle", "3x3x3");
+    tp.setAttribute("visualization", "3D");
+    tp.setAttribute("background", "none");
+    tp.setAttribute("control-panel", "none");
+    tp.setAttribute("camera-latitude", "22");
+    tp.setAttribute("camera-longitude", "34");
+    tp.style.width = "100%";
+    tp.style.height = "100%";
+    tp.style.display = "block";
+    tp.dataset.mounted = "1";
+    frame.appendChild(tp);
+
+    try {
+      tp.experimentalSetupAlg = currentScramble || "";
+      tp.alg = "";
+    } catch {}
+  } else {
+    frame.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${renderIsoCubeSVG(getCubeFromScramble(currentScramble || ""), 36, 130, 115, "0 0 260 230")}</div>`;
+    customElements.whenDefined("twisty-player").then(() => {
+      if (activeTab === "smart") mountSmartCube(true);
+    });
+  }
+}
+
+function renderVcVisual() {
+  mountVcCube(false);
 }
 
 function resetVcCubeToSolved() {
   clearInterval(vcInspInterval); vcInspInterval = null;
   cancelAnimationFrame(vcRafId); vcRafId = null;
   vcCubeState = vcSolvedCube();
+  vcScrambleStr = "";
+  vcAlgHistory = [];
   vcMoveCount = 0;
+  vcPendingPenalty = null;
   setVcStateMode("idle");
   if ($("vc-timer-display")) $("vc-timer-display").textContent = formatTime(0, settings.decimals);
   if ($("vc-live-tps")) $("vc-live-tps").textContent = "0.0";
   if ($("vc-live-moves")) $("vc-live-moves").textContent = "0";
   if ($("vc-scramble-text")) $("vc-scramble-text").textContent = "Press SPACE to scramble";
-  const tp = $("vc-twisty-player");
-  if (tp) { try { tp.alg = ""; tp.experimentalSetupAlg = ""; } catch {} }
-  renderVcVisual();
+  mountVcCube(true);
 }
 
 async function scrambleAndReadyVc() {
@@ -1201,23 +1271,17 @@ async function scrambleAndReadyVc() {
   cancelAnimationFrame(vcRafId); vcRafId = null;
   const res = await generateScramble("333");
   vcScrambleStr = res.text;
+  vcAlgHistory = [];
   vcCubeState = vcSolvedCube();
   vcScrambleStr.trim().split(/\s+/).filter(Boolean).forEach((tok) => vcApplyToken(vcCubeState, tok));
   vcMoveCount = 0;
+  vcPendingPenalty = null;
 
   if ($("vc-scramble-text")) $("vc-scramble-text").textContent = vcScrambleStr;
   if ($("vc-live-tps")) $("vc-live-tps").textContent = "0.0";
   if ($("vc-live-moves")) $("vc-live-moves").textContent = "0";
 
-  const tp = $("vc-twisty-player");
-  if (tp) {
-    try {
-      tp.tempoScale = Number($("vc-speed-select")?.value || 5);
-      tp.alg = "";
-      tp.experimentalSetupAlg = vcScrambleStr;
-    } catch {}
-  }
-  renderVcVisual();
+  mountVcCube(true);
 
   if ($("vc-insp-toggle")?.checked) {
     setVcStateMode("inspecting");
@@ -1244,26 +1308,33 @@ async function scrambleAndReadyVc() {
 function executeVcTurn(move) {
   const isRotation = ["x", "y", "z"].includes(move[0]);
 
-  // Apply to internal 54-sticker state & 3D player
   vcApplyToken(vcCubeState, move);
+  vcAlgHistory.push(move);
+
   const tp = $("vc-twisty-player");
   if (tp && customElements.get("twisty-player")) {
     try {
       tp.tempoScale = Number($("vc-speed-select")?.value || 5);
-      tp.experimentalAddMove(move, { cancel: false });
+      if (typeof tp.experimentalAddMove === "function") {
+        tp.experimentalAddMove(move, { cancel: false });
+      } else {
+        tp.alg = vcAlgHistory.join(" ");
+        tp.jumpToEnd?.();
+      }
     } catch {
-      try { tp.experimentalAddMove(move); } catch {}
+      try { tp.alg = vcAlgHistory.join(" "); tp.jumpToEnd?.(); } catch {}
     }
+  } else {
+    const frame = document.querySelector("#view-vc .vc-cube-frame");
+    if (frame) frame.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${renderIsoCubeSVG(vcCubeState, 40, 140, 125, "0 0 280 250")}</div>`;
   }
-  renderVcVisual();
 
-  // Rotations during ready/inspecting let the user inspect without starting the timer
   if ((vcStateMode === "ready" || vcStateMode === "inspecting") && !isRotation) {
-    let penalty = null;
+    vcPendingPenalty = null;
     if (vcStateMode === "inspecting") {
       const ie = performance.now() - vcInspStart;
       clearInterval(vcInspInterval); vcInspInterval = null;
-      if (ie > 15000) penalty = "+2";
+      if (ie > 15000) vcPendingPenalty = "+2";
     }
     vcStartTime = performance.now();
     vcMoveCount = 1;
@@ -1278,8 +1349,6 @@ function executeVcTurn(move) {
       vcRafId = requestAnimationFrame(tick);
     };
     vcRafId = requestAnimationFrame(tick);
-    vcStartTime._pendingPenalty = penalty; // track penalty cleanly
-    window._vcPendingPenalty = penalty;
     return;
   }
 
@@ -1297,10 +1366,10 @@ function executeVcTurn(move) {
       const prevBest = calculateBest(vcSolves);
       const solve = {
         id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
-        rawMs, penalty: window._vcPendingPenalty || null, moves: vcMoveCount, tps,
+        rawMs, penalty: vcPendingPenalty, moves: vcMoveCount, tps,
         scramble: vcScrambleStr, createdAt: Date.now(),
       };
-      window._vcPendingPenalty = null;
+      vcPendingPenalty = null;
 
       $("vc-timer-display").textContent = formatSolve(solve, settings.decimals);
       $("vc-live-tps").textContent = tps.toFixed(1);
@@ -1357,6 +1426,32 @@ function renderVcStatsAndHistory() {
       <div class="solve-item-actions"><button class="mini-btn" data-vcdel="${s.id}" type="button">×</button></div>
     </li>
   `).join("");
+}
+
+function initVirtualCubeUI() {
+  $("vc-new-scramble-btn")?.addEventListener("click", () => { $("vc-new-scramble-btn").blur(); scrambleAndReadyVc(); });
+  $("vc-reset-btn")?.addEventListener("click", () => { $("vc-reset-btn").blur(); resetVcCubeToSolved(); });
+  $("vc-keymap-toggle-btn")?.addEventListener("click", () => { $("vc-keymap-card")?.classList.toggle("hidden"); });
+  $("vc-touch-pad")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-vcmove]");
+    if (btn) { btn.blur(); executeVcTurn(btn.dataset.vcmove); }
+  });
+  $("vc-clear-btn")?.addEventListener("click", () => {
+    if (vcSolves.length && confirm(`Clear ${vcSolves.length} Virtual Cube solves?`)) {
+      vcSolves = [];
+      localStorage.setItem(STORAGE_VC_SOLVES_KEY, "[]");
+      renderVcStatsAndHistory();
+    }
+  });
+  $("vc-solve-list")?.addEventListener("click", (e) => {
+    const del = e.target.closest("button[data-vcdel]");
+    if (del) {
+      vcSolves = vcSolves.filter((s) => s.id !== del.dataset.vcdel);
+      localStorage.setItem(STORAGE_VC_SOLVES_KEY, JSON.stringify(vcSolves));
+      renderVcStatsAndHistory();
+    }
+  });
+  renderVcStatsAndHistory();
 }
 
 function initVirtualCubeUI() {
