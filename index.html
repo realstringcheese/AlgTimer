@@ -44,10 +44,33 @@
 
         <nav class="nav-tabs" aria-label="Primary Views">
           <button class="nav-tab active" data-tab="timer" type="button">Timer</button>
-          <button class="nav-tab" data-tab="algs" type="button">Alg Learner</button>
-          <button class="nav-tab" data-tab="improvement" type="button">Improvement</button>
-          <button id="guide-nav-tab" class="nav-tab" data-tab="guide" type="button">CFOP Guide</button>
-          <button class="nav-tab nav-tab-smart" data-tab="smart" type="button">Smart Cube</button>
+
+          <div class="nav-group open" data-group="cubes">
+            <button class="nav-group-toggle" type="button" aria-expanded="true">
+              <span class="nav-group-dot dot-cyan"></span>
+              <span>Cubes</span>
+              <span class="nav-group-active-tag"></span>
+              <span class="nav-chev">▾</span>
+            </button>
+            <div class="nav-group-drawer">
+              <button class="nav-tab nav-tab-vc" data-tab="vc" type="button">Virtual Cube</button>
+              <button class="nav-tab nav-tab-smart" data-tab="smart" type="button">Smart Cube</button>
+            </div>
+          </div>
+
+          <div class="nav-group" data-group="learn">
+            <button class="nav-group-toggle" type="button" aria-expanded="false">
+              <span class="nav-group-dot dot-amber"></span>
+              <span>Learn</span>
+              <span class="nav-group-active-tag"></span>
+              <span class="nav-chev">▾</span>
+            </button>
+            <div class="nav-group-drawer">
+              <button class="nav-tab" data-tab="algs" type="button">Alg Learner</button>
+              <button class="nav-tab" data-tab="improvement" type="button">Improvement</button>
+              <button id="guide-nav-tab" class="nav-tab" data-tab="guide" type="button">CFOP Guide</button>
+            </div>
+          </div>
         </nav>
       </div>
 
@@ -502,6 +525,133 @@
       </aside>
     </section>
 
+    <!-- VIEW 6: VIRTUAL CUBE (CONTROLLABLE 3D STAGE) -->
+    <section id="view-vc" class="view timer-layout vc-view hidden">
+      <!-- LEFT SIDEBAR: CONTROLS, SPEED & TOUCH PAD -->
+      <aside class="left-sidebar">
+        <div class="panel-card vc-card">
+          <div class="panel-header">
+            <span>VC Settings</span>
+            <button id="vc-keymap-toggle-btn" class="btn-text" type="button">Keymap</button>
+          </div>
+          <div class="setting-row" style="padding:0.25rem 0; border:none;">
+            <div class="setting-label">
+              <span style="font-size:0.8rem;">15s Inspection</span>
+              <small>Rotations don't start timer</small>
+            </div>
+            <label class="switch"><input id="vc-insp-toggle" type="checkbox" /><span class="switch-track"></span></label>
+          </div>
+          <div class="setting-row" style="padding:0.25rem 0; border:none;">
+            <span style="font-size:0.8rem;">Turn Snap Speed</span>
+            <select id="vc-speed-select" class="select-mini">
+              <option value="2.5">Smooth (2.5x)</option>
+              <option value="5" selected>Snappy (5x)</option>
+              <option value="9">Instant (9x)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="vc-keymap-card" class="panel-card vc-card">
+          <div class="panel-header"><span>Classic Controls</span><span class="muted-text">Shift/Alt-free</span></div>
+          <div class="vc-key-grid">
+            <div><kbd>I</kbd>/<kbd>K</kbd> <span>R / R'</span></div>
+            <div><kbd>D</kbd>/<kbd>E</kbd> <span>L / L'</span></div>
+            <div><kbd>J</kbd>/<kbd>F</kbd> <span>U / U'</span></div>
+            <div><kbd>S</kbd>/<kbd>L</kbd> <span>D / D'</span></div>
+            <div><kbd>H</kbd>/<kbd>G</kbd> <span>F / F'</span></div>
+            <div><kbd>W</kbd>/<kbd>O</kbd> <span>B / B'</span></div>
+            <div><kbd>X</kbd>/<kbd>.</kbd> <span>M' / M</span></div>
+            <div><kbd>U</kbd>/<kbd>M</kbd> <span>r / r'</span></div>
+            <div><kbd>V</kbd>/<kbd>R</kbd> <span>l / l'</span></div>
+            <div><kbd>;</kbd>/<kbd>A</kbd> <span>y / y'</span></div>
+            <div><kbd>T</kbd>/<kbd>N</kbd> <span>x / x'</span></div>
+            <div><kbd>P</kbd>/<kbd>Q</kbd> <span>z / z'</span></div>
+          </div>
+          <small class="muted-text" style="font-size:0.7rem; text-align:center;">SPACE: New Scramble • ESC: Reset</small>
+        </div>
+
+        <div class="panel-card vc-card">
+          <div class="panel-header"><span>Quick Click Pad</span></div>
+          <div id="vc-touch-pad" class="vc-touch-pad">
+            <button class="vc-pad-btn" data-vcmove="U" type="button">U</button>
+            <button class="vc-pad-btn" data-vcmove="U'" type="button">U'</button>
+            <button class="vc-pad-btn" data-vcmove="R" type="button">R</button>
+            <button class="vc-pad-btn" data-vcmove="R'" type="button">R'</button>
+            <button class="vc-pad-btn" data-vcmove="F" type="button">F</button>
+            <button class="vc-pad-btn" data-vcmove="F'" type="button">F'</button>
+            <button class="vc-pad-btn" data-vcmove="L" type="button">L</button>
+            <button class="vc-pad-btn" data-vcmove="L'" type="button">L'</button>
+            <button class="vc-pad-btn" data-vcmove="D" type="button">D</button>
+            <button class="vc-pad-btn" data-vcmove="D'" type="button">D'</button>
+            <button class="vc-pad-btn" data-vcmove="M'" type="button">M'</button>
+            <button class="vc-pad-btn" data-vcmove="M" type="button">M</button>
+            <button class="vc-pad-btn rot" data-vcmove="y'" type="button">y'</button>
+            <button class="vc-pad-btn rot" data-vcmove="y" type="button">y</button>
+            <button class="vc-pad-btn rot" data-vcmove="x" type="button">x</button>
+            <button class="vc-pad-btn rot" data-vcmove="x'" type="button">x'</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- CENTER STAGE: SCRAMBLE + BIG CONTROLLABLE CUBE + TIMER -->
+      <section class="center-stage vc-stage-center" data-vc-state="idle">
+        <div class="scramble-area has-box vc-scramble-box">
+          <p id="vc-scramble-text" class="scramble-text">Press SPACE to scramble</p>
+          <div class="scramble-controls">
+            <button id="vc-new-scramble-btn" class="btn-primary" type="button" style="padding:0.36rem 0.9rem;">Scramble (Space)</button>
+            <button id="vc-reset-btn" class="btn-outline" type="button">Reset Solved (Esc)</button>
+          </div>
+        </div>
+
+        <div id="vc-cube-stage" class="vc-cube-stage">
+          <div class="vc-cube-glow"></div>
+          <div class="vc-cube-frame">
+            <twisty-player
+              id="vc-twisty-player"
+              puzzle="3x3x3"
+              visualization="3D"
+              background="none"
+              control-panel="none"
+              camera-latitude="26"
+              camera-longitude="32"
+              tempo-scale="5"
+            ></twisty-player>
+            <div id="vc-svg-fallback" class="hidden" style="width:100%; height:100%; display:grid; place-items:center;"></div>
+          </div>
+
+          <div class="vc-timer-cluster">
+            <div id="vc-timer-display" class="timer-display vc-timer-digits">0.00</div>
+            <div class="vc-hud-pills">
+              <div><span>TPS</span><strong id="vc-live-tps">0.0</strong></div>
+              <div><span>Moves</span><strong id="vc-live-moves">0</strong></div>
+              <div><span>State</span><strong id="vc-status-pill" style="color:var(--accent-color);">Idle</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bottom-stage">
+          <span class="muted-text" style="font-size:0.78rem;">Turn any face to auto-start timer • Stops automatically when solved</span>
+        </div>
+      </section>
+
+      <!-- RIGHT SIDEBAR: VC STATS & HISTORY -->
+      <aside class="right-sidebar">
+        <section class="stats-grid" aria-label="Virtual Cube Statistics">
+          <div class="stat-card"><span class="stat-label">VC Best</span><span id="vc-stat-best" class="stat-value">-</span></div>
+          <div class="stat-card"><span class="stat-label">VC Ao5</span><span id="vc-stat-ao5" class="stat-value">-</span></div>
+          <div class="stat-card"><span class="stat-label">VC Ao12</span><span id="vc-stat-ao12" class="stat-value">-</span></div>
+          <div class="stat-card"><span class="stat-label">Best TPS</span><span id="vc-stat-tps" class="stat-value">-</span></div>
+        </section>
+
+        <section class="history-section" style="margin-top:0.4rem;">
+          <div class="history-header">
+            <span>VC Solves (<span id="vc-solve-count">0</span>)</span>
+            <button id="vc-clear-btn" class="btn-text" type="button">Clear</button>
+          </div>
+          <ul id="vc-solve-list" class="solve-list"></ul>
+        </section>
+      </aside>
+    </section>
   </div> <!-- End of #app -->
 
   <input id="import-file-input" type="file" accept=".json,.txt" class="hidden" />

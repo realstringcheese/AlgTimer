@@ -5,6 +5,7 @@ import { initCloud, signInGoogle, signOutGoogle, scheduleCloudPush } from "./clo
 // === STORAGE KEYS & DEFAULTS ===
 let randomScrambleForEvent = null;
 const STORAGE_SOLVES_KEY = "algtimer_solves_v1";
+const STORAGE_VC_SOLVES_KEY = "algtimer_vc_solves_v1";
 const STORAGE_SETTINGS_KEY = "algtimer_settings_v2";
 const STORAGE_THEME_KEY = "algtimer_theme_v1";
 const STORAGE_CUSTOM_PRESETS_KEY = "algtimer_custom_presets_v1";
@@ -44,6 +45,7 @@ let activeTheme = loadJSON(STORAGE_THEME_KEY, DEFAULT_THEME, true);
 let savedPresets = loadArray(STORAGE_CUSTOM_PRESETS_KEY);
 let colorHistory = loadArray(STORAGE_COLOR_HISTORY_KEY);
 let solves = loadArray(STORAGE_SOLVES_KEY);
+let vcSolves = loadArray(STORAGE_VC_SOLVES_KEY);
 
 let scrambleHistory = [];
 let historyIndex = -1;
@@ -72,7 +74,8 @@ function getAudioContext() {
 const $ = (id) => document.getElementById(id);
 const appEl = $("app"), bgMediaEl = $("bg-media"), bgDimEl = $("bg-dim"), confettiCanvas = $("confetti-canvas");
 const navTabs = document.querySelectorAll(".nav-tab");
-const viewTimer = $("view-timer"), viewAlgs = $("view-algs"), viewImprovement = $("view-improvement"), viewGuide = $("view-guide"), viewSmart = $("view-smart");
+const navGroups = document.querySelectorAll(".nav-group");
+const viewTimer = $("view-timer"), viewAlgs = $("view-algs"), viewImprovement = $("view-improvement"), viewGuide = $("view-guide"), viewSmart = $("view-smart"), viewVc = $("view-vc");
 const topbarEventPill = $("topbar-event-pill"), topbarAo5Pill = $("topbar-ao5-pill"), eventSelect = $("event-select");
 const scramblePlayer = $("scramble-player"), previewModeBadge = $("preview-mode-badge"), toggleDimBtn = $("toggle-dim-btn"), resetCamBtn = $("reset-cam-btn");
 const trendFlattenBtn = $("trend-flatten-btn"), trendRangeSelect = $("trend-range-select"), sparklineWrap = $("sparkline-wrap");
@@ -131,20 +134,61 @@ function ensureScramblerLoaded() {
   return scramblerLoadPromise;
 }
 
-// === ALL 5 TABS SWITCHER ===
+// === COLLAPSIBLE TAB GROUPS & NAVIGATION ===
+const SHORT_TAB_NAMES = {
+  vc: "VC", smart: "Smart", algs: "Algs", improvement: "Improve", guide: "Guide",
+};
+
+function syncNavGroupIndicators() {
+  navGroups.forEach((grp) => {
+    const activeChild = grp.querySelector(".nav-tab.active");
+    grp.classList.toggle("has-active", Boolean(activeChild));
+    const tag = grp.querySelector(".nav-group-active-tag");
+    if (tag) tag.textContent = activeChild ? `• ${SHORT_TAB_NAMES[activeChild.dataset.tab] || activeChild.textContent}` : "";
+  });
+}
+
+navGroups.forEach((grp) => {
+  const toggleBtn = grp.querySelector(".nav-group-toggle");
+  toggleBtn?.addEventListener("click", () => {
+    const willOpen = !grp.classList.contains("open");
+    // Accordion behavior on smaller viewports (<1360px) to prevent topbar crowding
+    if (willOpen && window.innerWidth < 1360) {
+      navGroups.forEach((other) => {
+        if (other !== grp) {
+          other.classList.remove("open");
+          other.querySelector(".nav-group-toggle")?.setAttribute("aria-expanded", "false");
+        }
+      });
+    }
+    grp.classList.toggle("open", willOpen);
+    toggleBtn.setAttribute("aria-expanded", String(willOpen));
+    toggleBtn.blur();
+  });
+});
+
 function switchTab(tabName) {
   activeTab = tabName;
   navTabs.forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
+
+  // Ensure the group containing the switched tab expands automatically
+  navGroups.forEach((grp) => {
+    if (grp.querySelector(`.nav-tab[data-tab="${tabName}"]`)) {
+      grp.classList.add("open");
+      grp.querySelector(".nav-group-toggle")?.setAttribute("aria-expanded", "true");
+    }
+  });
+  syncNavGroupIndicators();
 
   if (viewTimer) viewTimer.classList.toggle("hidden", tabName !== "timer");
   if (viewAlgs) viewAlgs.classList.toggle("hidden", tabName !== "algs");
   if (viewImprovement) viewImprovement.classList.toggle("hidden", tabName !== "improvement");
   if (viewGuide) viewGuide.classList.toggle("hidden", tabName !== "guide");
-  
-  const smart = $("view-smart");
-  if (smart) smart.classList.toggle("hidden", tabName !== "smart");
+  if (viewSmart) viewSmart.classList.toggle("hidden", tabName !== "smart");
+  if (viewVc) viewVc.classList.toggle("hidden", tabName !== "vc");
 
   onTrainerTabVisible(tabName);
+  if (tabName === "vc") renderVcStatsAndHistory();
 }
 
 async function init() {
@@ -160,7 +204,7 @@ async function init() {
   scrambleTextEl.textContent = currentScramble; scrambleStatusEl.textContent = "Connecting WCA..."; previewModeBadge.textContent = "Loading...";
   eventSelect.value = settings.event; trendRangeSelect.value = settings.trendRange;
   applySettingsToUI(); applyThemeToDOM(activeTheme, uploadedBgDataUrl);
-  drawColorWheel(); syncMethodViews(); renderAll();
+  drawColorWheel(); syncMethodViews(); syncNavGroupIndicators(); renderAll();
 
   initCloud((user, info) => {
     const inBtn = $("google-signin-btn"), outBtn = $("google-signout-btn");
@@ -200,6 +244,10 @@ async function init() {
           applySettingsToUI(); syncMethodViews();
         }
         renderAll(); pushAllToCloud();
+        if (info.cloudData.algStatus && !localStorage.getItem("algtimer_alg_status_v1")) {
+          localStorage.setItem("algtimer_alg_status_v1", JSON.stringify(info.cloudData.algStatus));
+          reloadTrainerReps();
+        }
       }
     } else {
       greetedUid = null;
@@ -219,10 +267,11 @@ async function init() {
   if (uploadedBgDataUrl) applyThemeToDOM(activeTheme, uploadedBgDataUrl);
 
   ensureScramblerLoaded().then((ok) => { if (ok) { if (timerState === "idle") loadNextScramble(settings.event); } else scrambleStatusEl.textContent = "Offline fallback (Wi-Fi)"; });
-  importWithTimeout("https://cdn.cubing.net/v0/js/cubing/twisty", 12000).then(() => updateScramblePreview()).catch(() => { previewModeBadge.textContent = "Offline"; });
+  importWithTimeout("https://cdn.cubing.net/v0/js/cubing/twisty", 12000).then(() => { updateScramblePreview(); renderVcVisual(); }).catch(() => { previewModeBadge.textContent = "Offline"; });
   customElements.whenDefined("scramble-display").then(() => updateScramblePreview());
 
   initSmartCubeUI();
+  initVirtualCubeUI();
 }
 
 function showToast(msg) { toastEl.textContent = msg; toastEl.classList.remove("hidden"); clearTimeout(toastTimeoutId); toastTimeoutId = setTimeout(() => toastEl.classList.add("hidden"), 3200); }
@@ -450,14 +499,9 @@ function playBeep(freq = 880, dur = 0.09) {
     const c = getAudioContext();
     if (!c) return;
     const o = c.createOscillator(), g = c.createGain();
-    o.type = "sine";
-    o.frequency.setValueAtTime(freq, c.currentTime);
-    g.gain.setValueAtTime(0.08, c.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
-    o.connect(g);
-    g.connect(c.destination);
-    o.start();
-    o.stop(c.currentTime + dur);
+    o.type = "sine"; o.frequency.setValueAtTime(freq, c.currentTime);
+    g.gain.setValueAtTime(0.08, c.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
+    o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + dur);
   } catch {}
 }
 
@@ -615,6 +659,7 @@ const isModalOpen = () => !$("theme-modal").classList.contains("hidden") || !$("
 window.addEventListener("keydown", (e) => {
   if (isModalOpen()) { if (e.key === "Escape") { if (!$("theme-modal").classList.contains("hidden")) cancelThemeStudio(); else closeModals(); } return; }
   if (activeTab === "improvement") { handleImprovementKeyDown(e); return; }
+  if (activeTab === "vc") { handleVcKeyDown(e); return; }
   if (activeTab !== "timer") return;
   if (e.key === "Escape" && (timerState === "inspecting" || timerState === "holding" || timerState === "ready")) { clearTimeout(holdTimeoutId); holdTimeoutId = null; activeTrigger = null; cancelInspection(); return; }
   if (e.code === "Space") {
@@ -657,7 +702,7 @@ window.addEventListener("pointerup", () => {
 window.addEventListener("pointercancel", () => { armingInspTrigger = null; if (timerState === "holding" || timerState === "ready") cancelHold(); else if (timerState === "stopping") finishStopCycle(); });
 window.addEventListener("blur", () => { armingInspTrigger = null; if (timerState === "holding" || timerState === "ready") cancelHold(); else if (timerState === "stopping") finishStopCycle(); });
 
-// === STATS & WCA TRIMMED MEAN ===
+// === STATS, SPARKLINE, ADVANCED ANALYTICS & PB CELEBRATIONS ===
 const getEffectiveMs = (s) => s.penalty === "DNF" ? Infinity : s.penalty === "+2" ? s.rawMs + 2000 : s.rawMs;
 function formatTime(ms, dec = 2) {
   if (ms === Infinity || ms == null || Number.isNaN(ms)) return "DNF";
@@ -688,15 +733,7 @@ function getBestRollingAvg(list, size, isMean = false) {
   return best === Infinity ? null : best;
 }
 
-function checkAndCelebratePB(prevList, newSolve) {
-  const nt = getEffectiveMs(newSolve); if (nt === Infinity) return;
-  const full = [...prevList, newSolve], recs = [], pBest = calculateBest(prevList);
-  if (pBest !== null && pBest !== Infinity && nt < pBest) recs.push(`NEW SINGLE PB! (-${formatTime(pBest - nt, settings.decimals)}s)`);
-  [[5, "AO5"], [12, "AO12"], [50, "AO50"], [100, "AO100"]].forEach(([sz, lbl]) => {
-    if (full.length >= sz) { const cur = calculateTrimmedAverage(full, sz), pb = getBestRollingAvg(prevList, sz); if (cur !== null && cur !== Infinity && pb !== null && cur < pb) recs.push(`NEW BEST ${lbl}! (${formatTime(cur, settings.decimals)})`); }
-  });
-  if (!recs.length) return;
-  pbBanner.textContent = recs[0]; pbBanner.classList.remove("hidden"); clearTimeout(pbTimeoutId); pbTimeoutId = setTimeout(() => pbBanner.classList.add("hidden"), 4000);
+function triggerConfetti() {
   const ctx2 = confettiCanvas.getContext("2d"); confettiCanvas.width = window.innerWidth; confettiCanvas.height = window.innerHeight;
   const cols = [activeTheme.accentColor, activeTheme.textColor, activeTheme.readyColor, "#ffffff"], cx = confettiCanvas.width / 2, cy = confettiCanvas.height * 0.45;
   const parts = Array.from({ length: 65 }, () => { const a = Math.random() * Math.PI * 2, sp = 3 + Math.random() * 8; return { x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 3, sz: 4 + Math.random() * 4, col: cols[Math.floor(Math.random() * cols.length)], a: 1, r: Math.random() * 6, vr: (Math.random() - 0.5) * 0.25 }; });
@@ -706,6 +743,18 @@ function checkAndCelebratePB(prevList, newSolve) {
     if (alive) requestAnimationFrame(step); else ctx2.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
   };
   requestAnimationFrame(step);
+}
+
+function checkAndCelebratePB(prevList, newSolve) {
+  const nt = getEffectiveMs(newSolve); if (nt === Infinity) return;
+  const full = [...prevList, newSolve], recs = [], pBest = calculateBest(prevList);
+  if (pBest !== null && pBest !== Infinity && nt < pBest) recs.push(`NEW SINGLE PB! (-${formatTime(pBest - nt, settings.decimals)}s)`);
+  [[5, "AO5"], [12, "AO12"], [50, "AO50"], [100, "AO100"]].forEach(([sz, lbl]) => {
+    if (full.length >= sz) { const cur = calculateTrimmedAverage(full, sz), pb = getBestRollingAvg(prevList, sz); if (cur !== null && cur !== Infinity && pb !== null && cur < pb) recs.push(`NEW BEST ${lbl}! (${formatTime(cur, settings.decimals)})`); }
+  });
+  if (!recs.length) return;
+  pbBanner.textContent = recs[0]; pbBanner.classList.remove("hidden"); clearTimeout(pbTimeoutId); pbTimeoutId = setTimeout(() => pbBanner.classList.add("hidden"), 4000);
+  triggerConfetti();
 }
 
 function renderSparkline(eventSolves) {
@@ -751,6 +800,92 @@ function renderSparkline(eventSolves) {
   });
 }
 
+function renderAdvancedStats(eventSolves) {
+  const dec = settings.decimals, validEntries = eventSolves.map((s, i) => ({ idx: i + 1, ms: getEffectiveMs(s), createdAt: s.createdAt })).filter((d) => d.ms !== Infinity), valid = validEntries.map((d) => d.ms);
+  const dnfC = eventSolves.filter((s) => s.penalty === "DNF").length, p2C = eventSolves.filter((s) => s.penalty === "+2").length;
+  advStatsSubtitle.textContent = `${eventSolves.length} solves (${valid.length} valid, ${dnfC} DNF, ${p2C} +2)`;
+  if (valid.length < 2) { advStatsBody.innerHTML = `<p class="muted-text">Complete at least 2 valid solves to unlock stats.</p>`; return; }
+
+  const mean = calculateSessionMean(eventSolves), best = calculateBest(eventSolves), worst = Math.max(...valid);
+  const stdDev = Math.sqrt(valid.reduce((acc, t) => acc + (t - mean) ** 2, 0) / valid.length), consistency = Math.max(0, 100 - (stdDev / mean) * 100);
+
+  const allB = [{ label: "0–5s", min: 0, max: 5000 }, { label: "5–10s", min: 5000, max: 10000 }, { label: "10–15s", min: 10000, max: 15000 }, { label: "15–20s", min: 15000, max: 20000 }, { label: "20–25s", min: 20000, max: 25000 }, { label: "25–30s", min: 25000, max: 30000 }, { label: "30–45s", min: 30000, max: 45000 }, { label: "45s+", min: 45000, max: Infinity }].map((b) => { const it = valid.filter((t) => t >= b.min && t < b.max); return { ...b, count: it.length, avg: it.length ? it.reduce((a, x) => a + x, 0) / it.length : null }; });
+  const activeB = allB.slice(Math.max(0, allB.findIndex((b) => b.count > 0)), allB.length - [...allB].reverse().findIndex((b) => b.count > 0));
+  const maxB = Math.max(...activeB.map((b) => b.count), 1);
+  const bracketsHtml = activeB.map((b) => `<div class="bracket-row chart-tip-target" data-tip="${b.label}: ${b.count} solves (${Math.round((b.count / valid.length) * 100)}%)${b.avg ? ` • Avg ${formatTime(b.avg, dec)}` : ""}"><span>${b.label}</span><div class="bracket-track"><div class="bracket-fill" style="width:${Math.round((b.count / maxB) * 100)}%"></div></div><span class="bracket-val">${b.count} (${Math.round((b.count / valid.length) * 100)}%)</span></div>`).join("");
+
+  const trajW = 360, trajH = 142, tPadL = 36, tPadR = 10, tPadT = 12, tPadB = 20, pbPts = [], rollPts = [], rWin = valid.length >= 12 ? 12 : 3;
+  let rPB = Infinity;
+  for (let i = 0; i < valid.length; i++) { if (valid[i] < rPB) rPB = valid[i]; pbPts.push(rPB); const sl = valid.slice(Math.max(0, i - rWin + 1), i + 1); rollPts.push(sl.reduce((a, b) => a + b, 0) / sl.length); }
+  const n = valid.length, sX = (n * (n - 1)) / 2, sXX = (n * (n - 1) * (2 * n - 1)) / 6, sY = valid.reduce((a, b) => a + b, 0), sXY = valid.reduce((a, y, i) => a + i * y, 0);
+  const slp10 = ((n * sXX - sX * sX) ? (n * sXY - sX * sY) / (n * sXX - sX * sX) : 0) * 10;
+  const slopeText = slp10 <= -20 ? `↗ -${formatTime(Math.abs(slp10), 2)}s / 10` : slp10 >= 20 ? `↘ +${formatTime(slp10, 2)}s / 10` : "→ Steady";
+  const tMin = Math.min(...pbPts, ...rollPts), tMax = Math.max(...pbPts, ...rollPts), tSpan = Math.max(1, tMax - tMin), tMid = (tMin + tMax) / 2;
+  const tx = (i) => tPadL + (i / (n - 1)) * (trajW - tPadL - tPadR), ty = (v) => tPadT + (1 - (v - tMin) / tSpan) * (trajH - tPadT - tPadB);
+  const trajHits = []; for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 24))) trajHits.push(`<circle class="chart-tip-target" cx="${tx(i).toFixed(1)}" cy="${ty(rollPts[i]).toFixed(1)}" r="7" fill="transparent" data-tip="Solve #${validEntries[i].idx} • Ao${rWin}: ${formatTime(rollPts[i], dec)} • PB: ${formatTime(pbPts[i], dec)}" style="cursor:crosshair"/>`);
+
+  const hB = Array.from({ length: 24 }, (_, hr) => ({ hr, sum: 0, count: 0, best: Infinity }));
+  validEntries.forEach((e) => { const hr = new Date(e.createdAt).getHours(); hB[hr].sum += e.ms; hB[hr].count++; if (e.ms < hB[hr].best) hB[hr].best = e.ms; });
+  const actH = hB.filter((h) => h.count > 0), maxHC = Math.max(...actH.map((h) => h.count), 1), fastH = [...actH].sort((a, b) => (a.sum / a.count) - (b.sum / b.count))[0];
+  const fmtHr = (hr) => hr === 0 ? "12a" : hr < 12 ? `${hr}a` : hr === 12 ? "12p" : `${hr - 12}p`;
+  const hourlyHtml = actH.map((h) => `<div class="tod-col ${fastH && h.hr === fastH.hr ? "best" : ""} chart-tip-target" data-tip="${fmtHr(h.hr)}: ${h.count} solves • ${formatTime(h.sum / h.count, dec)} avg • Best ${formatTime(h.best, dec)}"><span class="tod-time">${h.count}</span><div class="tod-bar-wrap"><div class="tod-bar" style="height:${Math.max(14, Math.round((h.count / maxHC) * 100))}%"></div></div><span class="tod-lbl">${fmtHr(h.hr)}</span></div>`).join("");
+
+  const dayMap = new Map();
+  validEntries.forEach((e) => { const d = new Date(e.createdAt), k = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`, lbl = d.toLocaleDateString(undefined, { month: "short", day: "numeric" }); if (!dayMap.has(k)) dayMap.set(k, { label: lbl, times: [] }); dayMap.get(k).times.push(e.ms); });
+  const days = [...dayMap.values()].slice(-12), dAvgs = days.map((d) => d.times.reduce((a, b) => a + b, 0) / d.times.length), minDA = Math.min(...dAvgs), maxDA = Math.max(...dAvgs);
+  const paceTilesHtml = days.map((d, idx) => { const avg = dAvgs[idx], norm = maxDA > minDA ? 1 - (avg - minDA) / (maxDA - minDA) : 0.7; return `<div class="pace-tile chart-tip-target" data-tip="${d.label}: ${d.times.length} solves • ${formatTime(avg, dec)} avg • Best ${formatTime(Math.min(...d.times), dec)}"><span class="pace-top">${d.label}</span><strong class="pace-main">${formatTime(avg, 2)}</strong><span class="pace-sub">${d.times.length}x</span><div class="pace-bar" style="width:${Math.round(25 + norm * 75)}%; opacity:${(0.35 + norm * 0.65).toFixed(2)}"></div></div>`; }).join("");
+
+  const cSize = valid.length >= 40 ? 10 : valid.length >= 15 ? 5 : 2, chunks = [];
+  for (let i = 0; i + cSize <= valid.length; i += cSize) { const sl = valid.slice(i, i + cSize), cm = sl.reduce((a, b) => a + b, 0) / sl.length, cs = Math.sqrt(sl.reduce((a, t) => a + (t - cm) ** 2, 0) / sl.length); chunks.push({ label: `#${i + 1}–${i + cSize}`, mean: cm, sd: cs }); }
+  let scatterSvg = `<p class="muted-text">Need ${cSize * 2}+ solves for scatter plot</p>`;
+  if (chunks.length >= 2) {
+    const sw = 260, sh = 142, sL = 32, sR = 10, sT = 12, sB = 22, minM = Math.min(...chunks.map((c) => c.mean)), maxM = Math.max(...chunks.map((c) => c.mean)), minS = Math.min(...chunks.map((c) => c.sd)), maxS = Math.max(...chunks.map((c) => c.sd)), spM = Math.max(1, maxM - minM), spS = Math.max(1, maxS - minS);
+    const sx = (m) => sL + ((m - minM) / spM) * (sw - sL - sR), sy = (s) => sh - sB - ((s - minS) / spS) * (sh - sT - sB), avgCM = chunks.reduce((a, c) => a + c.mean, 0) / chunks.length, avgCS = chunks.reduce((a, c) => a + c.sd, 0) / chunks.length;
+    const dots = chunks.map((c, idx) => `<circle class="chart-tip-target" cx="${sx(c.mean).toFixed(1)}" cy="${sy(c.sd).toFixed(1)}" r="${idx === chunks.length - 1 ? 4.8 : 3.2}" fill="var(--accent-color)" opacity="${(0.3 + (idx / (chunks.length - 1)) * 0.7).toFixed(2)}" stroke="${idx === chunks.length - 1 ? "#fff" : "none"}" stroke-width="1.2" data-tip="${c.label}: ${formatTime(c.mean, dec)} avg • σ ${formatTime(c.sd, dec)}s" style="cursor:pointer"/>`).join("");
+    scatterSvg = `<svg viewBox="0 0 ${sw} ${sh}" width="100%" height="134"><line x1="${sL}" y1="${sy(avgCS).toFixed(1)}" x2="${sw - sR}" y2="${sy(avgCS).toFixed(1)}" stroke="var(--border-color)" stroke-dasharray="3 3"/><line x1="${sx(avgCM).toFixed(1)}" y1="${sT}" x2="${sx(avgCM).toFixed(1)}" y2="${sh - sB}" stroke="var(--border-color)" stroke-dasharray="3 3"/><line x1="${sL}" y1="${sh - sB}" x2="${sw - sR}" y2="${sh - sB}" stroke="var(--border-strong)"/><line x1="${sL}" y1="${sT}" x2="${sL}" y2="${sh - sB}" stroke="var(--border-strong)"/><text x="4" y="${sT + 6}" fill="var(--text-muted)" font-size="7.5" font-family="monospace">${formatTime(maxS, 1)}σ</text><text x="4" y="${sh - sB}" fill="var(--text-muted)" font-size="7.5" font-family="monospace">${formatTime(minS, 1)}σ</text><text x="${sL}" y="${sh - 6}" fill="var(--text-muted)" font-size="7.5" font-family="monospace">${formatTime(minM, 1)}s</text><text x="${sw - sR - 26}" y="${sh - 6}" fill="var(--text-muted)" font-size="7.5" font-family="monospace">${formatTime(maxM, 1)}s</text><text x="${sL + 4}" y="${sT + 8}" fill="var(--accent-color)" opacity="0.65" font-size="7" font-family="monospace">← Fast &amp; Steady</text>${dots}</svg>`;
+  }
+
+  const sorted = [...valid].sort((a, b) => a - b), median = sorted[Math.floor(sorted.length / 2)], iqr = sorted.length >= 4 ? sorted[Math.floor(sorted.length * 0.75)] - sorted[Math.floor(sorted.length * 0.25)] : null, subCount = valid.filter((t) => t <= settings.goalMs).length;
+  let curSt = 0, bestSt = 0; eventSolves.forEach((s) => { if (getEffectiveMs(s) <= settings.goalMs) { curSt++; if (curSt > bestSt) bestSt = curSt; } else curSt = 0; });
+  const fmt = (v) => (v === null ? "-" : formatTime(v, dec)), mo3 = eventSolves.length >= 3 ? calculateMeanOfSlice(eventSolves.slice(-3)) : null;
+  const rows = [
+    ["Single (PB)", formatSolve(eventSolves.slice(-1)[0], dec), fmt(best), `Worst: ${fmt(worst)} • Spread: ${formatTime(worst - best, dec)}`],
+    ["Mean of 3 (Mo3)", fmt(mo3), fmt(getBestRollingAvg(eventSolves, 3, true)), `Median: ${fmt(median)}`],
+    ["Average of 5 (Ao5)", fmt(calculateTrimmedAverage(eventSolves, 5)), fmt(getBestRollingAvg(eventSolves, 5)), `Sub-${formatTime(settings.goalMs, 2)}: ${Math.round((subCount / valid.length) * 100)}% (${subCount}/${valid.length})`],
+    ["Average of 12 (Ao12)", fmt(calculateTrimmedAverage(eventSolves, 12)), fmt(getBestRollingAvg(eventSolves, 12)), `Goal Streak: ${bestSt} solves (current ${curSt})`],
+    ["Ao25 / Ao50", `${fmt(calculateTrimmedAverage(eventSolves, 25))} / ${fmt(calculateTrimmedAverage(eventSolves, 50))}`, `${fmt(getBestRollingAvg(eventSolves, 25))} / ${fmt(getBestRollingAvg(eventSolves, 50))}`, `Std Dev (σ): ${formatTime(stdDev, dec)}s`],
+    ["Average of 100 (Ao100)", fmt(calculateTrimmedAverage(eventSolves, 100)), fmt(getBestRollingAvg(eventSolves, 100)), `Consistency: ${consistency.toFixed(1)}% • IQR: ${iqr ? formatTime(iqr, dec) + "s" : "-"}`],
+    ["Session Overall", fmt(mean), fmt(best), `Total Time: ${Math.floor(valid.reduce((a, b) => a + b, 0) / 60000)}m • Valid: ${valid.length}`],
+  ];
+
+  const jumpHtml = `<div style="display:flex; justify-content:space-between; align-items:center; padding:0.15rem 0.2rem;"><span class="muted-text" style="font-size:0.75rem;">Showing charts &amp; records</span><button id="jump-to-table-btn" class="btn-text" type="button" style="color:var(--accent-color); font-weight:700; font-size:0.76rem;">↓ Jump to Records Table</button></div>`;
+  const chartsHtml = `
+    <div class="charts-grid-2">
+      <div class="chart-card"><div class="chart-title-row"><span>Time Brackets</span><small>${valid.length} valid</small></div><div class="bracket-list">${bracketsHtml}</div></div>
+      <div class="chart-card"><div class="chart-title-row"><span>Improvement Trajectory</span><small>${slopeText}</small></div><svg viewBox="0 0 ${trajW} ${trajH}" width="100%" height="134" style="color:var(--accent-color)"><line x1="${tPadL}" y1="${ty(tMax).toFixed(1)}" x2="${trajW - tPadR}" y2="${ty(tMax).toFixed(1)}" stroke="var(--border-color)" stroke-dasharray="3 3"/><line x1="${tPadL}" y1="${ty(tMid).toFixed(1)}" x2="${trajW - tPadR}" y2="${ty(tMid).toFixed(1)}" stroke="var(--border-color)" stroke-dasharray="3 3"/><line x1="${tPadL}" y1="${ty(tMin).toFixed(1)}" x2="${trajW - tPadR}" y2="${ty(tMin).toFixed(1)}" stroke="var(--border-color)" stroke-dasharray="3 3"/><polyline fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-dasharray="4 3" stroke-width="1.4" points="${pbPts.map((v, i) => `${tx(i).toFixed(1)},${ty(v).toFixed(1)}`).join(" ")}" /><polyline fill="none" stroke="currentColor" stroke-width="2" points="${rollPts.map((v, i) => `${tx(i).toFixed(1)},${ty(v).toFixed(1)}`).join(" ")}" /><text x="2" y="${ty(tMax) + 3}" fill="var(--text-muted)" font-size="8" font-family="monospace">${formatTime(tMax, 1)}</text><text x="2" y="${ty(tMid) + 3}" fill="var(--text-muted)" font-size="8" font-family="monospace">${formatTime(tMid, 1)}</text><text x="2" y="${ty(tMin) + 3}" fill="var(--text-muted)" font-size="8" font-family="monospace">${formatTime(tMin, 1)}</text><text x="${tPadL}" y="${trajH - 4}" fill="var(--text-muted)" font-size="7.5" font-family="monospace">#${validEntries[0].idx}</text><text x="${trajW - tPadR - 24}" y="${trajH - 4}" fill="var(--text-muted)" font-size="7.5" font-family="monospace">#${validEntries[n - 1].idx}</text>${trajHits.join("")}</svg><small class="muted-text" style="font-size:0.7rem;">Solid = Rolling Ao${rWin} • Dashed = Single PB Staircase</small></div>
+    </div>
+    <div class="charts-grid-3">
+      <div class="chart-card"><div class="chart-title-row"><span>Hourly Volume &amp; Speed</span><small>Fastest: ${fastH ? `${fmtHr(fastH.hr)} (${formatTime(fastH.sum / fastH.count, 2)})` : "-"}</small></div><div class="tod-grid" style="grid-template-columns: repeat(${actH.length}, minmax(24px, 1fr))">${hourlyHtml}</div></div>
+      <div class="chart-card"><div class="chart-title-row"><span>Daily Pace Matrix</span><small>Last 12 active days</small></div><div class="pace-grid">${paceTilesHtml}</div></div>
+      <div class="chart-card"><div class="chart-title-row"><span>Speed vs Consistency</span><small>${cSize}-solve blocks</small></div>${scatterSvg}</div>
+    </div>
+  `;
+  const tableHtml = `<div id="stats-records-table-card" class="records-table-wrap"><div class="panel-header" style="padding:0.75rem 1rem; border-bottom:1px solid var(--border-color);"><span>Session Records &amp; Rolling Averages</span><span class="muted-text">${valid.length} solves calculated</span></div><table class="records-table"><thead><tr><th>Metric</th><th>Current</th><th>Best Ever</th><th>Details</th></tr></thead><tbody>${rows.map(([m, c, b, note]) => `<tr><td><strong>${m}</strong></td><td class="num">${c}</td><td class="num">${b}</td><td style="color:var(--text-secondary)">${note}</td></tr>`).join("")}</tbody></table></div>`;
+
+  advStatsBody.innerHTML = advStatsViewMode === "table" ? tableHtml : advStatsViewMode === "charts" ? chartsHtml : (jumpHtml + chartsHtml + tableHtml);
+
+  $("jump-to-table-btn")?.addEventListener("click", () => $("stats-records-table-card")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  $("adv-view-tabs")?.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.sview === advStatsViewMode);
+    btn.onclick = () => { advStatsViewMode = btn.dataset.sview; renderAdvancedStats(eventSolves); };
+  });
+  advStatsBody.querySelectorAll(".chart-tip-target").forEach((el) => {
+    el.addEventListener("pointerenter", (e) => showTooltip(el.dataset.tip, e.clientX, e.clientY));
+    el.addEventListener("pointermove", (e) => showTooltip(el.dataset.tip, e.clientX, e.clientY));
+    el.addEventListener("pointerleave", hideTooltip);
+  });
+}
+
 function renderGoal(ao5) {
   goalTargetLabel.textContent = `Target: Sub-${formatTime(settings.goalMs, 2)}`;
   if (ao5 === null) { goalCurrentLabel.textContent = "Ao5: -"; goalFill.style.width = "0%"; return; }
@@ -771,6 +906,7 @@ function renderAll() {
   renderSparkline(eventSolves); renderGoal(ao5);
   const vMs = eventSolves.map(getEffectiveMs).filter((t) => t !== Infinity);
   advStatsTeaser.textContent = (vMs.length >= 2 && mean !== null && mean !== Infinity) ? `• σ ${formatTime(Math.sqrt(vMs.reduce((a, t) => a + (t - mean) ** 2, 0) / vMs.length), dec)}s` : "";
+  if (advStatsOpen) renderAdvancedStats(eventSolves);
 
   const latest = eventSolves[eventSolves.length - 1];
   if (latest && !["running", "holding", "ready", "inspecting"].includes(timerState)) {
@@ -807,8 +943,10 @@ solveListEl?.addEventListener("click", (e) => {
   if (btn) { e.stopPropagation(); if (btn.dataset.act === "+2") togglePenalty(id, "+2"); if (btn.dataset.act === "DNF") togglePenalty(id, "DNF"); if (btn.dataset.act === "del") deleteSolve(id); return; }
   openSolveModal(id);
 });
-advStatsToggle?.addEventListener("click", () => { advStatsToggle.blur(); advStatsOpen = !advStatsOpen; advStatsDrawer.classList.toggle("hidden", !advStatsOpen); });
+advStatsToggle?.addEventListener("click", () => { advStatsToggle.blur(); advStatsOpen = !advStatsOpen; if (advStatsOpen) renderAdvancedStats(getCurrentEventSolves()); advStatsDrawer.classList.toggle("hidden", !advStatsOpen); });
 closeAdvStatsBtn?.addEventListener("click", () => { advStatsOpen = false; advStatsDrawer.classList.add("hidden"); });
+advStatsDrawer?.addEventListener("pointerdown", (e) => e.stopPropagation());
+advStatsDrawer?.addEventListener("wheel", (e) => e.stopPropagation(), { passive: true });
 
 // === NAVIGATION, IMPORT/EXPORT, SETTINGS & PROFILE ===
 navTabs.forEach((btn) => btn.addEventListener("click", () => {
@@ -848,8 +986,22 @@ importFileInput?.addEventListener("change", async () => {
         const s = { id: it.id || String(Date.now() + Math.random()), event: EVENT_TO_PUZZLE[it.event] ? it.event : "333", rawMs: Math.max(1, Math.round(it.rawMs)), penalty: it.penalty === "+2" || it.penalty === "DNF" ? it.penalty : null, scramble: typeof it.scramble === "string" ? it.scramble : "", createdAt: typeof it.createdAt === "number" ? it.createdAt : Date.now() };
         if (ex.has(mk(s))) { dup++; continue; } ex.add(mk(s)); solves.push(s); inc++; evC[s.event] = (evC[s.event] || 0) + 1;
       }
+    } else if (data && typeof data === "object") {
+      let sData = {}; if (typeof data.properties?.sessionData === "string") try { sData = JSON.parse(data.properties.sessionData); } catch {} else if (data.properties?.sessionData) sData = data.properties.sessionData;
+      for (const [k, list] of Object.entries(data)) {
+        const m = k.match(/^session(\d+)$/); if (!m || !Array.isArray(list)) continue;
+        const mEv = CSTIMER_EVENT_MAP[sData[m[1]]?.opt?.scrType || "333"] || "333";
+        for (const en of list) {
+          if (!Array.isArray(en) || !Array.isArray(en[0])) continue;
+          const [flg, ms] = en[0]; if (typeof ms !== "number" || ms <= 0) continue;
+          const s = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), event: mEv, rawMs: Math.round(ms), penalty: flg === -1 ? "DNF" : flg === 2000 ? "+2" : null, scramble: typeof en[1] === "string" ? en[1] : "", createdAt: typeof en[3] === "number" ? en[3] * 1000 : Date.now() };
+          if (ex.has(mk(s))) { dup++; continue; } ex.add(mk(s)); solves.push(s); inc++; evC[mEv] = (evC[mEv] || 0) + 1;
+        }
+      }
     }
     solves.sort((a, b) => a.createdAt - b.createdAt); saveSolves();
+    const topEv = Object.entries(evC).sort((a, b) => b[1] - a[1])[0]?.[0];
+    if (topEv && !evC[settings.event]) { settings.event = topEv; eventSelect.value = topEv; saveSettings(); loadNextScramble(topEv); }
     renderAll(); showToast(`Imported ${inc} solves${dup ? ` (${dup} dupes)` : ""}`);
   } catch { showToast("Could not parse file."); }
 });
@@ -857,7 +1009,7 @@ importFileInput?.addEventListener("change", async () => {
 function openSolveModal(id) {
   const s = solves.find((x) => x.id === id); if (!s) return;
   selectedSolveId = id; $("solve-modal-time").textContent = formatSolve(s, settings.decimals);
-  $("solve-modal-meta").textContent = `${s.event.toUpperCase()} • ${new Date(s.createdAt).toLocaleString()}`;
+  $("solve-modal-meta").textContent = `${s.event.toUpperCase()} • ${new Date(s.createdAt).toLocaleString()}${s.smart ? ` • Smart (${s.tps || "-"} TPS)` : ""}`;
   $("solve-modal-scramble").textContent = s.scramble || "(no scramble)";
   $("modal-plus2-btn").classList.toggle("active", s.penalty === "+2"); $("modal-dnf-btn").classList.toggle("active", s.penalty === "DNF");
   $("solve-modal").classList.remove("hidden");
@@ -921,6 +1073,318 @@ function saveSettings() { localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.string
 function loadArray(k) { try { const p = JSON.parse(localStorage.getItem(k)); return Array.isArray(p) ? p : []; } catch { return []; } }
 function loadJSON(k, fb, merge = false) { try { const p = JSON.parse(localStorage.getItem(k)); return p && typeof p === "object" && !Array.isArray(p) ? (merge ? { ...fb, ...p } : p) : fb; } catch { return fb; } }
 
+// === SCRAMBLE NAVIGATION & PENALTY SHORTCUTS ===
+window.addEventListener("keydown", (e) => {
+  if (isModalOpen() || activeTab !== "timer") return;
+  if (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT") return;
+  if (e.code === "ArrowRight") {
+    e.preventDefault();
+    if (timerState === "idle" || timerState === "stopping") loadNextScramble(settings.event, false);
+  } else if (e.code === "ArrowLeft") {
+    e.preventDefault();
+    if (timerState === "idle" || timerState === "stopping") {
+      if (historyIndex > 0) loadNextScramble(settings.event, true);
+      else showToast("No previous scramble");
+    }
+  }
+});
+
+window.addEventListener("keydown", (e) => {
+  if (isModalOpen() || timerState !== "idle" || activeTab !== "timer") return;
+  if (document.activeElement.tagName === "INPUT") return;
+  const eventSolves = getCurrentEventSolves(), latest = eventSolves[eventSolves.length - 1];
+  if (!latest) return;
+  if (e.key.toLowerCase() === "d") { e.preventDefault(); togglePenalty(latest.id, "DNF"); showToast(latest.penalty === "DNF" ? "DNF applied" : "Penalty removed"); }
+  if (e.key === "+" || e.key === "2") { e.preventDefault(); togglePenalty(latest.id, "+2"); showToast(latest.penalty === "+2" ? "+2 applied" : "Penalty removed"); }
+});
+
+// === FULL 54-STICKER CUBE ENGINE (SUPPORTS WIDE, SLICE & ROTATIONS) ===
+const VC_FACES = ["U", "R", "F", "D", "L", "B"];
+const VC_OFF = { U: 0, R: 9, F: 18, D: 27, L: 36, B: 45 };
+
+function vcSolvedCube() { return VC_FACES.flatMap((f) => Array(9).fill(f)); }
+function vcRotCW(c, f) {
+  const o = VC_OFF[f], s = c.slice(o, o + 9);
+  const cw = [s[6], s[3], s[0], s[7], s[4], s[1], s[8], s[5], s[2]];
+  for (let i = 0; i < 9; i++) c[o + i] = cw[i];
+}
+function vcCycle4(c, a, b, d, e) {
+  for (let i = 0; i < 3; i++) { const t = c[e[i]]; c[e[i]] = c[d[i]]; c[d[i]] = c[b[i]]; c[b[i]] = c[a[i]]; c[a[i]] = t; }
+}
+function vcMoveCW(c, m) {
+  const O = VC_OFF;
+  if (m === "U") { vcRotCW(c, "U"); vcCycle4(c, [O.F, O.F+1, O.F+2], [O.L, O.L+1, O.L+2], [O.B, O.B+1, O.B+2], [O.R, O.R+1, O.R+2]); }
+  else if (m === "D") { vcRotCW(c, "D"); vcCycle4(c, [O.F+6, O.F+7, O.F+8], [O.R+6, O.R+7, O.R+8], [O.B+6, O.B+7, O.B+8], [O.L+6, O.L+7, O.L+8]); }
+  else if (m === "R") { vcRotCW(c, "R"); vcCycle4(c, [O.F+2, O.F+5, O.F+8], [O.U+2, O.U+5, O.U+8], [O.B+6, O.B+3, O.B], [O.D+2, O.D+5, O.D+8]); }
+  else if (m === "L") { vcRotCW(c, "L"); vcCycle4(c, [O.U, O.U+3, O.U+6], [O.F, O.F+3, O.F+6], [O.D, O.D+3, O.D+6], [O.B+8, O.B+5, O.B+2]); }
+  else if (m === "F") { vcRotCW(c, "F"); vcCycle4(c, [O.U+6, O.U+7, O.U+8], [O.R, O.R+3, O.R+6], [O.D+2, O.D+1, O.D], [O.L+8, O.L+5, O.L+2]); }
+  else if (m === "B") { vcRotCW(c, "B"); vcCycle4(c, [O.U+2, O.U+1, O.U], [O.L, O.L+3, O.L+6], [O.D+6, O.D+7, O.D+8], [O.R+8, O.R+5, O.R+2]); }
+  else if (m === "M") { vcCycle4(c, [O.U+1, O.U+4, O.U+7], [O.F+1, O.F+4, O.F+7], [O.D+1, O.D+4, O.D+7], [O.B+7, O.B+4, O.B+1]); }
+  else if (m === "E") { vcCycle4(c, [O.F+3, O.F+4, O.F+5], [O.R+3, O.R+4, O.R+5], [O.B+3, O.B+4, O.B+5], [O.L+3, O.L+4, O.L+5]); }
+  else if (m === "S") { vcCycle4(c, [O.U+3, O.U+4, O.U+5], [O.R+1, O.R+4, O.R+7], [O.D+5, O.D+4, O.D+3], [O.L+7, O.L+4, O.L+1]); }
+}
+function vcApplyToken(c, tok) {
+  if (!tok) return;
+  let base = tok[0], mod = tok.slice(1);
+  if (mod.startsWith("w")) { base = base.toLowerCase(); mod = mod.slice(1); }
+  const turns = mod.includes("2") ? 2 : mod.includes("'") ? 3 : 1;
+  const wide = { r: ["R", "M", 3], l: ["L", "M", 1], u: ["U", "E", 3], d: ["D", "E", 1], f: ["F", "S", 1], b: ["B", "S", 3] };
+  const rots = { x: [["R", 1], ["M", 3], ["L", 3]], y: [["U", 1], ["E", 3], ["D", 3]], z: [["F", 1], ["S", 1], ["B", 3]] };
+  for (let t = 0; t < turns; t++) {
+    if ("UDRLFBMES".includes(base)) vcMoveCW(c, base);
+    else if (wide[base]) { const [f, sl, st] = wide[base]; vcMoveCW(c, f); for (let k = 0; k < st; k++) vcMoveCW(c, sl); }
+    else if (rots[base]) { for (const [mv, ct] of rots[base]) for (let k = 0; k < ct; k++) vcMoveCW(c, mv); }
+  }
+}
+function vcIsSolved(c) {
+  for (let f = 0; f < 6; f++) {
+    const ref = c[f * 9];
+    for (let i = 1; i < 9; i++) if (c[f * 9 + i] !== ref) return false;
+  }
+  return true;
+}
+
+// === VIRTUAL CUBE (VC) CONTROLLER ===
+let vcCubeState = vcSolvedCube();
+let vcStateMode = "idle"; // "idle" | "inspecting" | "ready" | "solving" | "solved"
+let vcScrambleStr = "";
+let vcStartTime = 0, vcRafId = null, vcInspStart = 0, vcInspInterval = null, vcMoveCount = 0;
+
+const VC_KEYMAP = {
+  KeyI: "R", KeyK: "R'", KeyD: "L", KeyE: "L'", KeyJ: "U", KeyF: "U'",
+  KeyS: "D", KeyL: "D'", KeyH: "F", KeyG: "F'", KeyW: "B", KeyO: "B'",
+  KeyX: "M'", Period: "M", Digit5: "M'", Digit6: "M",
+  KeyU: "r", KeyM: "r'", KeyV: "l", KeyR: "l'",
+  Semicolon: "y", KeyA: "y'", KeyT: "x", KeyY: "x", KeyN: "x'", KeyB: "x'", KeyP: "z", KeyQ: "z'",
+};
+
+function setVcStateMode(next) {
+  vcStateMode = next;
+  const stage = document.querySelector(".vc-stage-center");
+  if (stage) stage.dataset.vcState = next;
+  const pill = $("vc-status-pill");
+  if (pill) {
+    pill.textContent = next === "idle" ? "Idle" : next === "inspecting" ? "Inspect" : next === "ready" ? "Ready" : next === "solving" ? "Solving" : "Solved!";
+  }
+}
+
+function renderVcVisual() {
+  const tp = $("vc-twisty-player"), svgEl = $("vc-svg-fallback");
+  if (!tp || !svgEl) return;
+  if (customElements.get("twisty-player")) {
+    svgEl.classList.add("hidden");
+    tp.classList.remove("hidden");
+  } else {
+    tp.classList.add("hidden");
+    svgEl.classList.remove("hidden");
+    svgEl.innerHTML = renderIsoCubeSVG(vcCubeState, 38, 130, 115, "0 0 260 230");
+  }
+}
+
+function resetVcCubeToSolved() {
+  clearInterval(vcInspInterval); vcInspInterval = null;
+  cancelAnimationFrame(vcRafId); vcRafId = null;
+  vcCubeState = vcSolvedCube();
+  vcMoveCount = 0;
+  setVcStateMode("idle");
+  if ($("vc-timer-display")) $("vc-timer-display").textContent = formatTime(0, settings.decimals);
+  if ($("vc-live-tps")) $("vc-live-tps").textContent = "0.0";
+  if ($("vc-live-moves")) $("vc-live-moves").textContent = "0";
+  if ($("vc-scramble-text")) $("vc-scramble-text").textContent = "Press SPACE to scramble";
+  const tp = $("vc-twisty-player");
+  if (tp) { try { tp.alg = ""; tp.experimentalSetupAlg = ""; } catch {} }
+  renderVcVisual();
+}
+
+async function scrambleAndReadyVc() {
+  clearInterval(vcInspInterval); vcInspInterval = null;
+  cancelAnimationFrame(vcRafId); vcRafId = null;
+  const res = await generateScramble("333");
+  vcScrambleStr = res.text;
+  vcCubeState = vcSolvedCube();
+  vcScrambleStr.trim().split(/\s+/).filter(Boolean).forEach((tok) => vcApplyToken(vcCubeState, tok));
+  vcMoveCount = 0;
+
+  if ($("vc-scramble-text")) $("vc-scramble-text").textContent = vcScrambleStr;
+  if ($("vc-live-tps")) $("vc-live-tps").textContent = "0.0";
+  if ($("vc-live-moves")) $("vc-live-moves").textContent = "0";
+
+  const tp = $("vc-twisty-player");
+  if (tp) {
+    try {
+      tp.tempoScale = Number($("vc-speed-select")?.value || 5);
+      tp.alg = "";
+      tp.experimentalSetupAlg = vcScrambleStr;
+    } catch {}
+  }
+  renderVcVisual();
+
+  if ($("vc-insp-toggle")?.checked) {
+    setVcStateMode("inspecting");
+    vcInspStart = performance.now();
+    $("vc-timer-display").textContent = "15";
+    vcInspInterval = setInterval(() => {
+      if (vcStateMode !== "inspecting") { clearInterval(vcInspInterval); return; }
+      const el = performance.now() - vcInspStart;
+      if (el < 15000) $("vc-timer-display").textContent = String(Math.ceil((15000 - el) / 1000));
+      else if (el < 17000) $("vc-timer-display").textContent = "+2";
+      else {
+        clearInterval(vcInspInterval);
+        setVcStateMode("idle");
+        $("vc-timer-display").textContent = "DNF";
+        showToast("VC Inspection > 17s — DNF");
+      }
+    }, 60);
+  } else {
+    setVcStateMode("ready");
+    $("vc-timer-display").textContent = formatTime(0, settings.decimals);
+  }
+}
+
+function executeVcTurn(move) {
+  const isRotation = ["x", "y", "z"].includes(move[0]);
+
+  // Apply to internal 54-sticker state & 3D player
+  vcApplyToken(vcCubeState, move);
+  const tp = $("vc-twisty-player");
+  if (tp && customElements.get("twisty-player")) {
+    try {
+      tp.tempoScale = Number($("vc-speed-select")?.value || 5);
+      tp.experimentalAddMove(move, { cancel: false });
+    } catch {
+      try { tp.experimentalAddMove(move); } catch {}
+    }
+  }
+  renderVcVisual();
+
+  // Rotations during ready/inspecting let the user inspect without starting the timer
+  if ((vcStateMode === "ready" || vcStateMode === "inspecting") && !isRotation) {
+    let penalty = null;
+    if (vcStateMode === "inspecting") {
+      const ie = performance.now() - vcInspStart;
+      clearInterval(vcInspInterval); vcInspInterval = null;
+      if (ie > 15000) penalty = "+2";
+    }
+    vcStartTime = performance.now();
+    vcMoveCount = 1;
+    setVcStateMode("solving");
+    $("vc-live-moves").textContent = "1";
+
+    const tick = () => {
+      if (vcStateMode !== "solving") return;
+      const el = performance.now() - vcStartTime;
+      $("vc-timer-display").textContent = formatTime(el, settings.decimals);
+      if (el > 250) $("vc-live-tps").textContent = (vcMoveCount / (el / 1000)).toFixed(1);
+      vcRafId = requestAnimationFrame(tick);
+    };
+    vcRafId = requestAnimationFrame(tick);
+    vcStartTime._pendingPenalty = penalty; // track penalty cleanly
+    window._vcPendingPenalty = penalty;
+    return;
+  }
+
+  if (vcStateMode === "solving") {
+    if (!isRotation) vcMoveCount++;
+    $("vc-live-moves").textContent = String(vcMoveCount);
+
+    if (vcIsSolved(vcCubeState)) {
+      const stopTime = performance.now();
+      cancelAnimationFrame(vcRafId); vcRafId = null;
+      const rawMs = Math.max(1, Math.round(stopTime - vcStartTime));
+      const tps = Number((vcMoveCount / (rawMs / 1000)).toFixed(2));
+      setVcStateMode("solved");
+
+      const prevBest = calculateBest(vcSolves);
+      const solve = {
+        id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
+        rawMs, penalty: window._vcPendingPenalty || null, moves: vcMoveCount, tps,
+        scramble: vcScrambleStr, createdAt: Date.now(),
+      };
+      window._vcPendingPenalty = null;
+
+      $("vc-timer-display").textContent = formatSolve(solve, settings.decimals);
+      $("vc-live-tps").textContent = tps.toFixed(1);
+
+      vcSolves.push(solve);
+      localStorage.setItem(STORAGE_VC_SOLVES_KEY, JSON.stringify(vcSolves));
+      renderVcStatsAndHistory();
+
+      if (prevBest !== null && prevBest !== Infinity && getEffectiveMs(solve) < prevBest) {
+        showToast(`NEW VC PB! ${formatSolve(solve, settings.decimals)} (${tps} TPS)`);
+        triggerConfetti();
+      }
+    }
+  }
+}
+
+function handleVcKeyDown(e) {
+  if (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT") return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (vcStateMode !== "solving") scrambleAndReadyVc();
+    return;
+  }
+  if (e.key === "Escape") {
+    e.preventDefault();
+    resetVcCubeToSolved();
+    return;
+  }
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const move = VC_KEYMAP[e.code];
+  if (move) {
+    e.preventDefault();
+    executeVcTurn(move);
+  }
+}
+
+function renderVcStatsAndHistory() {
+  if (!$("vc-solve-list")) return;
+  const dec = settings.decimals;
+  const best = calculateBest(vcSolves), ao5 = calculateTrimmedAverage(vcSolves, 5), ao12 = calculateTrimmedAverage(vcSolves, 12);
+  const maxTps = vcSolves.length ? Math.max(...vcSolves.map((s) => s.tps || 0)) : 0;
+
+  $("vc-stat-best").textContent = best === null ? "-" : formatTime(best, dec);
+  $("vc-stat-ao5").textContent = ao5 === null ? "-" : formatTime(ao5, dec);
+  $("vc-stat-ao12").textContent = ao12 === null ? "-" : formatTime(ao12, dec);
+  $("vc-stat-tps").textContent = maxTps > 0 ? maxTps.toFixed(1) : "-";
+  $("vc-solve-count").textContent = String(vcSolves.length);
+
+  $("vc-solve-list").innerHTML = vcSolves.slice().reverse().slice(0, 60).map((s, idx) => `
+    <li class="solve-item" data-vcid="${s.id}">
+      <span class="solve-index">${vcSolves.length - idx}.</span>
+      <span class="solve-time">${formatSolve(s, dec)} <small class="muted-text" style="font-size:0.7rem;">(${s.tps || "-"} TPS)</small></span>
+      <div class="solve-item-actions"><button class="mini-btn" data-vcdel="${s.id}" type="button">×</button></div>
+    </li>
+  `).join("");
+}
+
+function initVirtualCubeUI() {
+  $("vc-new-scramble-btn")?.addEventListener("click", () => { $("vc-new-scramble-btn").blur(); scrambleAndReadyVc(); });
+  $("vc-reset-btn")?.addEventListener("click", () => { $("vc-reset-btn").blur(); resetVcCubeToSolved(); });
+  $("vc-keymap-toggle-btn")?.addEventListener("click", () => { $("vc-keymap-card")?.classList.toggle("hidden"); });
+  $("vc-touch-pad")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-vcmove]");
+    if (btn) { btn.blur(); executeVcTurn(btn.dataset.vcmove); }
+  });
+  $("vc-clear-btn")?.addEventListener("click", () => {
+    if (vcSolves.length && confirm(`Clear ${vcSolves.length} Virtual Cube solves?`)) {
+      vcSolves = [];
+      localStorage.setItem(STORAGE_VC_SOLVES_KEY, "[]");
+      renderVcStatsAndHistory();
+    }
+  });
+  $("vc-solve-list")?.addEventListener("click", (e) => {
+    const del = e.target.closest("button[data-vcdel]");
+    if (del) {
+      vcSolves = vcSolves.filter((s) => s.id !== del.dataset.vcdel);
+      localStorage.setItem(STORAGE_VC_SOLVES_KEY, JSON.stringify(vcSolves));
+      renderVcStatsAndHistory();
+    }
+  });
+  renderVcStatsAndHistory();
+}
+
 // === SMART CUBE ENGINE (DECRYPTS GAN CUBES + GOCUBE + VIRTUAL) ===
 let activeSmartConnection = null;
 let smartTargetScramble = [];
@@ -942,31 +1406,21 @@ function resetSmartScrambleTracker() {
 }
 
 function renderSmartGuidance() {
-  const targetEl = $("smart-target-move-display");
-  const undoEl = $("smart-undo-banner");
-  const progressEl = $("smart-scramble-progress");
-  const barEl = $("smart-scramble-tokens-bar");
-
+  const targetEl = $("smart-target-move-display"), undoEl = $("smart-undo-banner"), progressEl = $("smart-scramble-progress"), barEl = $("smart-scramble-tokens-bar");
   if (!targetEl) return;
   progressEl.textContent = `${smartScrambleIdx}/${smartTargetScramble.length}`;
 
   if (smartMistakes.length > 0) {
     const neededUndo = smartMistakes[smartMistakes.length - 1];
-    targetEl.textContent = neededUndo;
-    targetEl.style.color = "var(--neon-red)";
-    undoEl.classList.remove("hidden");
-    $("smart-undo-text").textContent = neededUndo;
+    targetEl.textContent = neededUndo; targetEl.style.color = "var(--neon-red)";
+    undoEl.classList.remove("hidden"); $("smart-undo-text").textContent = neededUndo;
     $("smart-status-banner").textContent = "Mistake detected — follow red undo instruction";
   } else if (smartMode === "scrambling") {
-    targetEl.style.color = "var(--neon-blue)";
-    undoEl.classList.add("hidden");
-    const nextMove = smartTargetScramble[smartScrambleIdx] || "READY";
-    targetEl.textContent = nextMove;
+    targetEl.style.color = "var(--neon-blue)"; undoEl.classList.add("hidden");
+    targetEl.textContent = smartTargetScramble[smartScrambleIdx] || "READY";
     $("smart-status-banner").textContent = "Scramble physical cube using guidance on the left";
   } else if (smartMode === "ready") {
-    targetEl.style.color = "#22c55e";
-    undoEl.classList.add("hidden");
-    targetEl.textContent = "SOLVE!";
+    targetEl.style.color = "#22c55e"; undoEl.classList.add("hidden"); targetEl.textContent = "SOLVE!";
     $("smart-status-banner").textContent = "Cube ready! Timer starts on first turn";
   }
 
@@ -980,25 +1434,19 @@ function renderSmartGuidance() {
 
 function handleIncomingSmartMove(moveStr) {
   const player = $("smart-twisty-player");
-  try {
-    player?.experimentalAddMove?.(moveStr);
-  } catch {}
+  try { player?.experimentalAddMove?.(moveStr, { cancel: false }); } catch { try { player?.experimentalAddMove?.(moveStr); } catch {} }
 
   const invert = (m) => m.endsWith("2") ? m : m.endsWith("'") ? m.slice(0, -1) : m + "'";
 
   if (smartMode === "scrambling") {
     if (smartMistakes.length > 0) {
-      if (moveStr === smartMistakes[smartMistakes.length - 1]) {
-        smartMistakes.pop();
-      } else {
-        smartMistakes.push(invert(moveStr));
-      }
+      if (moveStr === smartMistakes[smartMistakes.length - 1]) smartMistakes.pop();
+      else smartMistakes.push(invert(moveStr));
     } else {
       if (moveStr === smartTargetScramble[smartScrambleIdx]) {
         smartScrambleIdx++;
         if (smartScrambleIdx >= smartTargetScramble.length) {
-          smartMode = "ready";
-          $("smart-timer-display").textContent = "0.00";
+          smartMode = "ready"; $("smart-timer-display").textContent = "0.00";
         }
       } else {
         smartMistakes.push(invert(moveStr));
@@ -1006,17 +1454,13 @@ function handleIncomingSmartMove(moveStr) {
     }
     renderSmartGuidance();
   } else if (smartMode === "ready") {
-    smartMode = "solving";
-    smartStartTime = performance.now();
-    smartSolveMoves = [{ move: moveStr, time: 0 }];
+    smartMode = "solving"; smartStartTime = performance.now(); smartSolveMoves = [{ move: moveStr, time: 0 }];
     $("smart-live-phase").textContent = "Solving";
-
     const tick = () => {
       if (smartMode !== "solving") return;
       const elapsed = Math.round(performance.now() - smartStartTime);
       $("smart-timer-display").textContent = formatTime(elapsed, 2);
-      const tps = elapsed > 400 ? (smartSolveMoves.length / (elapsed / 1000)).toFixed(1) : "0.0";
-      $("smart-live-tps").textContent = tps;
+      $("smart-live-tps").textContent = elapsed > 400 ? (smartSolveMoves.length / (elapsed / 1000)).toFixed(1) : "0.0";
       $("smart-live-moves").textContent = String(smartSolveMoves.length);
       smartRafId = requestAnimationFrame(tick);
     };
@@ -1029,83 +1473,54 @@ function handleIncomingSmartMove(moveStr) {
   }
 }
 
-// === SMART CUBE BLUETOOTH WITH GAN MAC PROMPT SUPPORT ===
 async function connectSmartCube() {
-  if (!navigator.bluetooth) {
-    showToast("Web Bluetooth is not supported in this browser. Use Chrome or Edge.");
-    return;
-  }
-
+  if (!navigator.bluetooth) { showToast("Web Bluetooth is not supported in this browser. Use Chrome or Edge."); return; }
   try {
     showToast("Select your Smart Cube in the Bluetooth dialog...");
-
-    // 1. Dynamically import the official gan-web-bluetooth driver
     const { connectGanCube } = await import("https://cdn.jsdelivr.net/npm/gan-web-bluetooth@3.0.2/+esm");
-
-    // 2. Connect to the cube
     activeSmartConnection = await connectGanCube();
-    
     const deviceName = activeSmartConnection.deviceName || "GAN Smart Cube";
     $("smart-device-name").textContent = deviceName;
     $("smart-disconnected-box").classList.add("hidden");
     $("smart-connected-box").classList.remove("hidden");
-
     showToast(`Connected to ${deviceName}!`);
 
-    // 3. Listen to incoming decrypted moves
     activeSmartConnection.events$.subscribe((event) => {
-      if (event.type === "MOVE") {
-        handleIncomingSmartMove(event.move);
-      } else if (event.type === "BATTERY") {
+      if (event.type === "MOVE") handleIncomingSmartMove(event.move);
+      else if (event.type === "BATTERY") {
         $("smart-battery-badge").textContent = `${event.batteryLevel}%`;
         $("smart-battery-badge").classList.remove("hidden");
       }
     });
 
     const player = $("smart-twisty-player");
-    if (player) {
-      player.alg = "";
-      player.experimentalSetupAlg = currentScramble || "";
-    }
+    if (player) { player.alg = ""; player.experimentalSetupAlg = currentScramble || ""; }
     resetSmartScrambleTracker();
   } catch (err) {
     console.warn("GAN Driver error:", err);
-    // If GAN driver needs MAC or fails, fallback to direct Web Bluetooth connection
     fallbackBluetoothConnect();
   }
 }
 
-// Fallback direct connection for GoCube or if MAC prompt is required manually
 async function fallbackBluetoothConnect() {
   try {
     const device = await navigator.bluetooth.requestDevice({
       filters: [{ namePrefix: "GAN" }, { namePrefix: "GoCube" }, { namePrefix: "Rubiks" }, { namePrefix: "Giiker" }, { namePrefix: "MG" }],
-      optionalServices: [
-        "6e400001-b5a3-f393-e0a9-e50e24dcca9e", // GoCube
-        "0000fff0-0000-1000-8000-00805f9b34fb", // GAN
-      ],
+      optionalServices: ["6e400001-b5a3-f393-e0a9-e50e24dcca9e", "0000fff0-0000-1000-8000-00805f9b34fb"],
     });
-
     const server = await device.gatt.connect();
     $("smart-device-name").textContent = device.name || "Smart Cube";
     $("smart-disconnected-box").classList.add("hidden");
     $("smart-connected-box").classList.remove("hidden");
 
-    // Check if this is a GAN cube requiring MAC
     if (device.name && (device.name.startsWith("GAN") || device.name.startsWith("MG"))) {
       let savedMac = localStorage.getItem(STORAGE_GAN_MAC_PREFIX + device.name);
       if (!savedMac) {
-        savedMac = prompt(
-          `Enter the Bluetooth MAC Address of your ${device.name} (format XX:XX:XX:XX:XX:XX).\n\nYou can find this in Chrome by opening chrome://bluetooth-internals/#devices in another tab, or on the cube's box sticker:`,
-          "CF:30:16:02:AB:CD"
-        );
-        if (savedMac) {
-          localStorage.setItem(STORAGE_GAN_MAC_PREFIX + device.name, savedMac.trim());
-        }
+        savedMac = prompt(`Enter the Bluetooth MAC Address of your ${device.name} (XX:XX:XX:XX:XX:XX).\nFind it at chrome://bluetooth-internals/#devices:`, "CF:30:16:02:AB:CD");
+        if (savedMac) localStorage.setItem(STORAGE_GAN_MAC_PREFIX + device.name, savedMac.trim());
       }
     }
 
-    // Hook GoCube UART
     const services = await server.getPrimaryServices();
     for (const s of services) {
       const chars = await s.getCharacteristics();
@@ -1114,7 +1529,6 @@ async function fallbackBluetoothConnect() {
           await c.startNotifications();
           c.addEventListener("characteristicvaluechanged", (e) => {
             const dv = e.target.value;
-            // GoCube packet
             if (dv.byteLength >= 8 && dv.getUint8(0) === 0x2a) {
               const face = ["B", "F", "U", "D", "L", "R"][dv.getUint8(1)];
               if (face) handleIncomingSmartMove(dv.getUint8(2) === 1 ? face : face + "'");
@@ -1126,20 +1540,16 @@ async function fallbackBluetoothConnect() {
     showToast(`Connected to ${device.name}!`);
     resetSmartScrambleTracker();
   } catch (e) {
-    if (e.name !== "NotFoundError") {
-      showToast(e.message || "Connection failed");
-    }
+    if (e.name !== "NotFoundError") showToast(e.message || "Connection failed");
   }
 }
 
 function disconnectSmartCube() {
-  try {
-    activeSmartConnection?.disconnect?.();
-  } catch {}
+  try { activeSmartConnection?.disconnect?.(); } catch {}
   activeSmartConnection = null;
   $("smart-disconnected-box").classList.remove("hidden");
   $("smart-connected-box").classList.add("hidden");
-  $("smart-battery-badge").classList.add("hidden");
+  $("smart-battery-badge")?.classList.add("hidden");
   showToast("Cube disconnected");
 }
 
@@ -1151,22 +1561,14 @@ function initSmartCubeUI() {
     loadNextScramble("333").then(() => {
       $("smart-scramble-text").textContent = currentScramble;
       const player = $("smart-twisty-player");
-      if (player) {
-        player.alg = "";
-        player.experimentalSetupAlg = currentScramble || "";
-      }
+      if (player) { player.alg = ""; player.experimentalSetupAlg = currentScramble || ""; }
       resetSmartScrambleTracker();
     });
   });
 
   $("smart-reset-cube-btn")?.addEventListener("click", () => {
     const player = $("smart-twisty-player");
-    if (player) {
-      player.cameraLatitude = 22;
-      player.cameraLongitude = 34;
-      player.alg = "";
-      player.experimentalSetupAlg = currentScramble || "";
-    }
+    if (player) { player.cameraLatitude = 22; player.cameraLongitude = 34; player.alg = ""; player.experimentalSetupAlg = currentScramble || ""; }
     showToast("Virtual cube view reset");
   });
 
@@ -1181,12 +1583,11 @@ function initSmartCubeUI() {
     if (!smartVirtualActive || activeTab !== "smart") return;
     const key = e.key.toUpperCase();
     if (["U", "D", "L", "R", "F", "B"].includes(key)) {
-      const move = e.shiftKey ? `${key}'` : key;
-      handleIncomingSmartMove(move);
+      handleIncomingSmartMove(e.shiftKey ? `${key}'` : key);
     }
   });
 
-  $("smart-scramble-text").textContent = currentScramble || "Loading...";
+  if ($("smart-scramble-text")) $("smart-scramble-text").textContent = currentScramble || "Loading...";
   resetSmartScrambleTracker();
 }
 
