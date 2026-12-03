@@ -44,6 +44,7 @@
           <button class="nav-tab" data-tab="algs" type="button">Alg Learner</button>
           <button class="nav-tab" data-tab="improvement" type="button">Improvement</button>
           <button id="guide-nav-tab" class="nav-tab" data-tab="guide" type="button">CFOP Guide</button>
+          <button class="nav-tab nav-tab-smart" data-tab="smart" type="button">⚡ Smart Cube</button>
         </nav>
       </div>
 
@@ -378,6 +379,90 @@
       </div>
     </section>
   </div>
+
+  <!-- VIEW 5: SMART CUBE (ELECTRIC BLUE STAGE) -->
+    <section id="view-smart" class="view hidden">
+      <div class="smart-stage-layout">
+        <!-- LEFT: DEVICE STATUS & LIVE CONTROLS -->
+        <aside class="smart-sidebar-left">
+          <div class="panel-card smart-card">
+            <div class="panel-header"><span>Smart Hardware</span><span id="smart-battery-badge" class="smart-battery">--%</span></div>
+            <div class="smart-device-row">
+              <div class="smart-device-icon">⚡</div>
+              <div>
+                <strong id="smart-device-name">No Cube Connected</strong>
+                <small id="smart-conn-status" class="smart-status-text">Bluetooth Ready</small>
+              </div>
+            </div>
+            <button id="smart-connect-btn" class="btn-primary smart-btn-glow" type="button">Connect Bluetooth Cube</button>
+            <button id="smart-virtual-btn" class="btn-outline" type="button">Toggle Keyboard Simulator (Test)</button>
+          </div>
+
+          <div class="panel-card smart-card">
+            <div class="panel-header"><span>Auto-Scrambler Guidance</span><span id="smart-scramble-step-count">0/0</span></div>
+            <div id="smart-target-move-display" class="smart-target-move">READY</div>
+            <p id="smart-undo-banner" class="smart-undo-banner hidden">WRONG MOVE! Turn <strong id="smart-undo-text">U'</strong></p>
+            <div id="smart-scramble-tokens-bar" class="smart-tokens-bar"></div>
+          </div>
+        </aside>
+
+        <!-- CENTER: GIANT 3D DIGITAL TWIN + TELEMETRY HUD -->
+        <div class="smart-center-stage">
+          <div class="smart-hud-top">
+            <div class="smart-hud-item"><span>Live TPS</span><strong id="smart-live-tps">0.0</strong></div>
+            <div class="smart-hud-item"><span>Moves</span><strong id="smart-live-moves">0</strong></div>
+            <div class="smart-hud-item"><span>Phase</span><strong id="smart-live-phase" style="color:var(--neon-blue);">Scramble</strong></div>
+          </div>
+
+          <!-- Giant 3D Digital Twin Cube -->
+          <div id="smart-cube-viewport" class="smart-cube-viewport">
+            <twisty-player
+              id="smart-twisty-player"
+              puzzle="3x3x3"
+              visualization="3D"
+              background="none"
+              control-panel="none"
+              camera-latitude="22"
+              camera-longitude="34"
+            ></twisty-player>
+          </div>
+
+          <!-- Real-Time Auto-Timer Display -->
+          <div class="smart-timer-box">
+            <div id="smart-timer-display" class="smart-timer-display">0.00</div>
+            <div id="smart-timer-subtext" class="smart-timer-sub">Scramble to begin • Timer starts on first turn</div>
+          </div>
+        </div>
+
+        <!-- RIGHT: SMART SOLVE STATS & RECONSTRUCTION -->
+        <aside class="smart-sidebar-right">
+          <div class="panel-card smart-card">
+            <div class="panel-header"><span>Smart Session</span><span id="smart-solve-count">0 solves</span></div>
+            <div class="stats-grid">
+              <div class="stat-card"><span class="stat-label">Best</span><span id="smart-stat-best" class="stat-value">-</span></div>
+              <div class="stat-card"><span class="stat-label">Ao5</span><span id="smart-stat-ao5" class="stat-value">-</span></div>
+              <div class="stat-card"><span class="stat-label">Avg TPS</span><span id="smart-stat-tps" class="stat-value">-</span></div>
+              <div class="stat-card"><span class="stat-label">Avg Moves</span><span id="smart-stat-moves" class="stat-value">-</span></div>
+            </div>
+            <div class="toggle-card" style="margin-top:0.4rem;">
+              <div><strong>Sync to Main History</strong><small>Add smart solves to standard solves</small></div>
+              <label class="switch"><input id="smart-autosync-toggle" type="checkbox" checked /><span class="switch-track"></span></label>
+            </div>
+          </div>
+
+          <div class="panel-card smart-card" style="flex:1; min-height:220px;">
+            <div class="panel-header"><span>Last Solve CFOP Splits</span><span id="smart-last-time">-</span></div>
+            <div id="smart-splits-breakdown" class="smart-splits-breakdown">
+              <div class="split-row"><span>Cross</span><strong id="split-cross">-</strong></div>
+              <div class="split-row"><span>F2L (4 Pairs)</span><strong id="split-f2l">-</strong></div>
+              <div class="split-row"><span>OLL</span><strong id="split-oll">-</strong></div>
+              <div class="split-row"><span>PLL</span><strong id="split-pll">-</strong></div>
+            </div>
+            <p id="smart-reconstruction-text" class="alg-moves" style="margin-top:auto; font-size:0.75rem; max-height:80px; overflow-y:auto;"></p>
+          </div>
+        </aside>
+      </div>
+    </section>
 
   <input id="import-file-input" type="file" accept=".json,.txt" class="hidden" />
   <input id="bg-image-input" type="file" accept="image/*" class="hidden" />
