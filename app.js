@@ -133,11 +133,15 @@ function ensureScramblerLoaded() {
 function switchTab(tabName) {
   activeTab = tabName;
   navTabs.forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
-  viewTimer.classList.toggle("hidden", tabName !== "timer");
-  viewAlgs.classList.toggle("hidden", tabName !== "algs");
-  viewImprovement.classList.toggle("hidden", tabName !== "improvement");
-  viewGuide.classList.toggle("hidden", tabName !== "guide");
-  $("view-smart").classList.toggle("hidden", tabName !== "smart");
+  
+  if (viewTimer) viewTimer.classList.toggle("hidden", tabName !== "timer");
+  if (viewAlgs) viewAlgs.classList.toggle("hidden", tabName !== "algs");
+  if (viewImprovement) viewImprovement.classList.toggle("hidden", tabName !== "improvement");
+  if (viewGuide) viewGuide.classList.toggle("hidden", tabName !== "guide");
+  
+  const smartView = $("view-smart");
+  if (smartView) smartView.classList.toggle("hidden", tabName !== "smart");
+  
   onTrainerTabVisible(tabName);
 }
 

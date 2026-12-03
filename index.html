@@ -9,18 +9,21 @@
   <link rel="manifest" href="/manifest.json" />
   <meta name="theme-color" content="#110d0a" />
 
-  <!-- OpenGraph / Social Share Embeds (Discord, Reddit, Twitter) -->
+  <!-- OpenGraph / Social Share Embeds -->
   <meta property="og:title" content="AlgTimer // WCA Cubing Timer &amp; Trainer" />
-  <meta property="og:description" content="Speedcubing timer with official WCA scrambles, 3D case trainer, full 57 OLL &amp; 21 PLL algorithms, and cloud sync." />
+  <meta property="og:description" content="Speedcubing timer with official WCA scrambles, Smart Cube live tracking, 3D case trainer, full 57 OLL &amp; 21 PLL algorithms, and cloud sync." />
   <meta property="og:image" content="https://algtimer.vercel.app/icon.svg" />
   <meta property="og:url" content="https://algtimer.vercel.app" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary" />
+  
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
+  
   <script src="https://cdn.cubing.net/v0/js/scramble-display" type="module"></script>
+  <script src="https://cdn.cubing.net/v0/js/cubing/twisty" type="module"></script>
 </head>
 <body>
   <div id="bg-layer" class="bg-layer" aria-hidden="true">
@@ -44,7 +47,7 @@
           <button class="nav-tab" data-tab="algs" type="button">Alg Learner</button>
           <button class="nav-tab" data-tab="improvement" type="button">Improvement</button>
           <button id="guide-nav-tab" class="nav-tab" data-tab="guide" type="button">CFOP Guide</button>
-          <button class="nav-tab nav-tab-smart" data-tab="smart" type="button">⚡ Smart Cube</button>
+          <button class="nav-tab nav-tab-smart" data-tab="smart" type="button">Smart Cube</button>
         </nav>
       </div>
 
@@ -100,8 +103,8 @@
         <div class="panel-card">
           <div class="panel-header"><span>Scramble Preview</span><span id="preview-mode-badge">3D</span></div>
           <div id="preview-box" class="preview-box">
-         <scramble-display id="scramble-player" event="333" scramble="" visualization="3D"></scramble-display>
-       </div>
+            <scramble-display id="scramble-player" event="333" scramble="" visualization="3D"></scramble-display>
+          </div>
           <div class="preview-controls">
             <button id="toggle-dim-btn" class="btn-outline" type="button">Switch to 2D</button>
             <button id="reset-cam-btn" class="btn-outline" type="button">Reset View</button>
@@ -164,7 +167,6 @@
         </div>
       </section>
 
-      <!-- Isolated outside #timer-zone so trackpad scrolling always works -->
       <div id="adv-stats-drawer" class="adv-stats-drawer hidden">
         <div class="adv-stats-header">
           <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
@@ -234,15 +236,15 @@
             </div>
             <div id="alg-sim-player" class="alg-sim-player">
               <twisty-player
-  id="alg-twisty-player"
-  puzzle="3x3x3"
-  visualization="3D"
-  background="none"
-  control-panel="bottom-row"
-  experimental-setup-anchor="end"
-  camera-latitude="25"
-  camera-longitude="32"
-></twisty-player>
+                id="alg-twisty-player"
+                puzzle="3x3x3"
+                visualization="3D"
+                background="none"
+                control-panel="bottom-row"
+                experimental-setup-anchor="end"
+                camera-latitude="25"
+                camera-longitude="32"
+              ></twisty-player>
               <div id="alg-step-cube-wrap" class="hidden" style="width:100%; height:100%; display:grid; place-items:center;"></div>
             </div>
             <div class="alg-player-controls">
@@ -371,35 +373,34 @@
           <div class="alg-simulator">
             <div class="panel-header"><span id="stage-sim-title">Stage 1</span><span id="stage-sim-badge" class="alg-tag">Split</span></div>
             <div class="alg-sim-player">
-              <twisty-player id="stage-player" puzzle="3x3x3" visualization="3D" background="none" experimental-setup-anchor="end" experimental-stickering="Cross" alg="F R' D' R F2" camera-latitude-limit="none" experimental-drag-input="auto"></twisty-player>
+              <twisty-player id="stage-player" puzzle="3x3x3" visualization="3D" background="none" experimental-setup-anchor="end" experimental-stickering="Cross" alg="F R' D' R F2" camera-latitude="25" camera-longitude="32"></twisty-player>
             </div>
             <p class="alg-tip">Drag freely in 360° or press Play to inspect the stage stickering.</p>
           </div>
         </div>
       </div>
     </section>
-  </div>
 
-  <!-- VIEW 5: SMART CUBE (ELECTRIC BLUE STAGE) -->
-    <section id="view-smart" class="view hidden">
+    <!-- VIEW 5: SMART CUBE (ELECTRIC BLUE STAGE) -->
+    <section id="view-smart" class="view hidden" style="height: 100%; overflow: hidden;">
       <div class="smart-stage-layout">
-        <!-- LEFT: DEVICE STATUS & LIVE CONTROLS -->
+        <!-- LEFT: HARDWARE STATUS & GUIDED SCRAMBLER -->
         <aside class="smart-sidebar-left">
           <div class="panel-card smart-card">
             <div class="panel-header"><span>Smart Hardware</span><span id="smart-battery-badge" class="smart-battery">--%</span></div>
             <div class="smart-device-row">
-              <div class="smart-device-icon">⚡</div>
+              <div class="smart-device-icon">◈</div>
               <div>
                 <strong id="smart-device-name">No Cube Connected</strong>
                 <small id="smart-conn-status" class="smart-status-text">Bluetooth Ready</small>
               </div>
             </div>
             <button id="smart-connect-btn" class="btn-primary smart-btn-glow" type="button">Connect Bluetooth Cube</button>
-            <button id="smart-virtual-btn" class="btn-outline" type="button">Toggle Keyboard Simulator (Test)</button>
+            <button id="smart-virtual-btn" class="btn-outline" type="button">Keyboard Simulator (Test)</button>
           </div>
 
-          <div class="panel-card smart-card">
-            <div class="panel-header"><span>Auto-Scrambler Guidance</span><span id="smart-scramble-step-count">0/0</span></div>
+          <div class="panel-card smart-card" style="flex: 1;">
+            <div class="panel-header"><span>Scramble Guidance</span><span id="smart-scramble-step-count">0/0</span></div>
             <div id="smart-target-move-display" class="smart-target-move">READY</div>
             <p id="smart-undo-banner" class="smart-undo-banner hidden">WRONG MOVE! Turn <strong id="smart-undo-text">U'</strong></p>
             <div id="smart-scramble-tokens-bar" class="smart-tokens-bar"></div>
@@ -463,6 +464,8 @@
         </aside>
       </div>
     </section>
+
+  </div> <!-- End of #app -->
 
   <input id="import-file-input" type="file" accept=".json,.txt" class="hidden" />
   <input id="bg-image-input" type="file" accept="image/*" class="hidden" />
@@ -613,6 +616,7 @@
 
   <div id="adv-chart-tooltip" class="adv-chart-tooltip hidden"></div>
   <div id="toast" class="toast hidden" role="status"></div>
+  
   <script type="module" src="app.js"></script>
   <script>
     if ("serviceWorker" in navigator) {
