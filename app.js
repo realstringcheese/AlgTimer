@@ -959,192 +959,213 @@ function invertTurn(m) {
   return m + "'";
 }
 
-class InternalSmartEngine {
-  constructor() {
-    this.connected = false;
-    this.cubeState = createSolvedState();
-    this.targetScramble = [];
-    this.scrambleIndex = 0;
-    this.mistakeStack = [];
-    this.mode = "scrambling";
-    this.startTime = 0;
-    this.solveMoves = [];
-    this.solveTimerRaf = null;
-    this.onMove = () => {};
-    this.onStateChange = () => {};
-    this.onSolveFinish = () => {};
+// === OFFICIAL SMART CUBE ENGINE (CUBING/BLUETOOTH) ===
+let activeSmartPuzzle = null;
+let smartConnected = false;
+let smartTargetScramble = [];
+let smartScrambleIdx = 0;
+let smartMistakes = [];
+let smartMode = "scrambling"; // "scrambling" | "ready" | "solving" | "solved"
+let smartStartTime = 0;
+let smartSolveMoves = [];
+let smartRafId = null;
+let smartVirtualActive = false;
+
+function resetSmartScrambleTracker() {
+  smartTargetScramble = (currentScramble || "").trim().split(/\s+/).filter(Boolean);
+  smartScrambleIdx = 0;
+  smartMistakes = [];
+  smartMode = "scrambling";
+  smartSolveMoves = [];
+  renderSmartGuidance();
+}
+
+function renderSmartGuidance() {
+  const targetEl = $("smart-target-move-display");
+  const undoEl = $("smart-undo-banner");
+  const progressEl = $("smart-scramble-progress");
+  const barEl = $("smart-scramble-tokens-bar");
+
+  if (!targetEl) return;
+
+  progressEl.textContent = `${smartScrambleIdx}/${smartTargetScramble.length}`;
+
+  // 1. Mistake alert
+  if (smartMistakes.length > 0) {
+    const neededUndo = smartMistakes[smartMistakes.length - 1];
+    targetEl.textContent = neededUndo;
+    targetEl.style.color = "var(--neon-red)";
+    undoEl.classList.remove("hidden");
+    $("smart-undo-text").textContent = neededUndo;
+    $("smart-status-banner").textContent = "Mistake detected — follow red undo instruction";
+  } else if (smartMode === "scrambling") {
+    targetEl.style.color = "var(--neon-blue)";
+    undoEl.classList.add("hidden");
+    const nextMove = smartTargetScramble[smartScrambleIdx] || "READY";
+    targetEl.textContent = nextMove;
+    $("smart-status-banner").textContent = "Scramble cube using guidance on the left";
+  } else if (smartMode === "ready") {
+    targetEl.style.color = "#22c55e";
+    undoEl.classList.add("hidden");
+    targetEl.textContent = "SOLVE!";
+    $("smart-status-banner").textContent = "Cube ready! Timer starts on first turn";
   }
 
-  setScramble(str) {
-    this.targetScramble = str.trim().split(/\s+/).filter(Boolean);
-    this.scrambleIndex = 0;
-    this.mistakeStack = [];
-    this.mode = "scrambling";
-    this.solveMoves = [];
-    this.onStateChange(this.getTelemetry());
-  }
-
-  handleTurn(move) {
-    applyTurn(this.cubeState, move);
-    if (this.mode === "scrambling") {
-      if (this.mistakeStack.length > 0) {
-        if (move === this.mistakeStack[this.mistakeStack.length - 1]) this.mistakeStack.pop();
-        else this.mistakeStack.push(invertTurn(move));
-      } else {
-        if (move === this.targetScramble[this.scrambleIndex]) {
-          this.scrambleIndex++;
-          if (this.scrambleIndex >= this.targetScramble.length) this.mode = "ready";
-        } else {
-          this.mistakeStack.push(invertTurn(move));
-        }
-      }
-      this.onStateChange(this.getTelemetry());
-    } else if (this.mode === "ready") {
-      this.mode = "solving";
-      this.startTime = performance.now();
-      this.solveMoves.push({ move, time: 0 });
-      const tick = () => {
-        if (this.mode !== "solving") return;
-        this.onStateChange(this.getTelemetry());
-        this.solveTimerRaf = requestAnimationFrame(tick);
-      };
-      this.solveTimerRaf = requestAnimationFrame(tick);
-      this.onStateChange(this.getTelemetry());
-    } else if (this.mode === "solving") {
-      const elapsed = Math.round(performance.now() - this.startTime);
-      this.solveMoves.push({ move, time: elapsed });
-      if (checkSolved(this.cubeState)) {
-        cancelAnimationFrame(this.solveTimerRaf);
-        this.mode = "solved";
-        const totalMs = Math.round(performance.now() - this.startTime);
-        this.onStateChange(this.getTelemetry());
-        this.onSolveFinish({
-          rawMs: totalMs,
-          moves: this.solveMoves.length,
-          tps: Number((this.solveMoves.length / (totalMs / 1000)).toFixed(2)),
-          reconstruction: this.solveMoves.map((m) => m.move).join(" "),
-        });
-      } else {
-        this.onStateChange(this.getTelemetry());
-      }
-    }
-    this.onMove(move);
-  }
-
-  getTelemetry() {
-    const elapsed = this.mode === "solving" ? Math.round(performance.now() - this.startTime) : 0;
-    const tps = elapsed > 300 ? Number((this.solveMoves.length / (elapsed / 1000)).toFixed(1)) : 0;
-    return {
-      mode: this.mode,
-      elapsed,
-      tps,
-      moveCount: this.solveMoves.length,
-      scrambleIndex: this.scrambleIndex,
-      targetScramble: this.targetScramble,
-      isMistake: this.mistakeStack.length > 0,
-      undoHint: this.mistakeStack[this.mistakeStack.length - 1] || null,
-    };
-  }
-
-  async connect() {
-    if (!navigator.bluetooth) throw new Error("Web Bluetooth unsupported in this browser.");
-    const device = await navigator.bluetooth.requestDevice({
-      filters: [{ namePrefix: "GAN" }, { namePrefix: "GoCube" }, { namePrefix: "Rubiks" }, { namePrefix: "Giiker" }, { namePrefix: "Moyu" }],
-      optionalServices: ["6e400001-b5a3-f393-e0a9-e50e24dcca9e", "0000fff0-0000-1000-8000-00805f9b34fb"],
-    });
-    const server = await device.gatt.connect();
-    this.connected = true;
-    try {
-      const services = await server.getPrimaryServices();
-      for (const s of services) {
-        const chars = await s.getCharacteristics();
-        for (const c of chars) {
-          if (c.properties.notify) {
-            await c.startNotifications();
-            c.addEventListener("characteristicvaluechanged", (e) => {
-              const dv = e.target.value;
-              if (dv.byteLength >= 8 && dv.getUint8(0) === 0x2a) {
-                const face = ["B", "F", "U", "D", "L", "R"][dv.getUint8(1)];
-                if (face) this.handleTurn(dv.getUint8(2) === 1 ? face : face + "'");
-              }
-            });
-          }
-        }
-      }
-    } catch {}
-    return device.name || "Smart Cube";
+  // 2. Tokens bar
+  if (barEl) {
+    barEl.innerHTML = smartTargetScramble.map((tok, i) => {
+      const cls = i < smartScrambleIdx ? "done" : i === smartScrambleIdx ? "current" : "";
+      return `<span class="smart-token ${cls}">${tok}</span>`;
+    }).join("");
   }
 }
 
-// === SMART CUBE UI CONTROLLER ===
-let smartEngine = null, virtualActive = false;
-function initSmartCubeUI() {
-  smartEngine = new InternalSmartEngine();
+function handleIncomingSmartMove(moveStr) {
+  // Mirror physical move on 3D virtual cube instantly
   const player = $("smart-twisty-player");
+  try {
+    player?.experimentalAddMove?.(moveStr);
+  } catch {}
 
-  smartEngine.onMove = (move) => {
-    try { player?.experimentalAddMove?.(move); } catch {}
-  };
+  const invert = (m) => m.endsWith("2") ? m : m.endsWith("'") ? m.slice(0, -1) : m + "'";
 
-  smartEngine.onStateChange = (t) => {
-    const targetEl = $("smart-target-move-display"), undoEl = $("smart-undo-banner");
-    if (t.isMistake) {
-      targetEl.textContent = t.undoHint; targetEl.style.color = "var(--neon-red)";
-      undoEl.classList.remove("hidden"); $("smart-undo-text").textContent = t.undoHint;
-    } else if (t.mode === "scrambling") {
-      targetEl.style.color = "var(--neon-blue)"; undoEl.classList.add("hidden");
-      targetEl.textContent = t.targetScramble[t.scrambleIndex] || "READY";
-    } else if (t.mode === "ready") {
-      targetEl.style.color = "#22c55e"; undoEl.classList.add("hidden"); targetEl.textContent = "SOLVE!";
+  // Process scramble state machine
+  if (smartMode === "scrambling") {
+    if (smartMistakes.length > 0) {
+      if (moveStr === smartMistakes[smartMistakes.length - 1]) {
+        smartMistakes.pop();
+      } else {
+        smartMistakes.push(invert(moveStr));
+      }
+    } else {
+      if (moveStr === smartTargetScramble[smartScrambleIdx]) {
+        smartScrambleIdx++;
+        if (smartScrambleIdx >= smartTargetScramble.length) {
+          smartMode = "ready";
+          $("smart-timer-display").textContent = "0.00";
+        }
+      } else {
+        smartMistakes.push(invert(moveStr));
+      }
     }
-    $("smart-live-tps").textContent = t.tps;
-    $("smart-live-moves").textContent = t.moveCount;
-    $("smart-live-phase").textContent = t.mode.toUpperCase();
-    if (t.mode === "solving") $("smart-timer-display").textContent = formatTime(t.elapsed, 2);
-  };
+    renderSmartGuidance();
+  } else if (smartMode === "ready") {
+    // First turn auto-starts timer!
+    smartMode = "solving";
+    smartStartTime = performance.now();
+    smartSolveMoves = [{ move: moveStr, time: 0 }];
+    $("smart-live-phase").textContent = "Solving";
 
-  smartEngine.onSolveFinish = (res) => {
-    $("smart-timer-display").textContent = formatTime(res.rawMs, 2);
-    $("smart-last-time").textContent = `${formatTime(res.rawMs, 2)} (${res.tps} TPS)`;
-    $("smart-reconstruction-text").textContent = res.reconstruction;
+    const tick = () => {
+      if (smartMode !== "solving") return;
+      const elapsed = Math.round(performance.now() - smartStartTime);
+      $("smart-timer-display").textContent = formatTime(elapsed, 2);
+      const tps = elapsed > 400 ? (smartSolveMoves.length / (elapsed / 1000)).toFixed(1) : "0.0";
+      $("smart-live-tps").textContent = tps;
+      $("smart-live-moves").textContent = String(smartSolveMoves.length);
+      smartRafId = requestAnimationFrame(tick);
+    };
+    smartRafId = requestAnimationFrame(tick);
+    renderSmartGuidance();
+  } else if (smartMode === "solving") {
+    const elapsed = Math.round(performance.now() - smartStartTime);
+    smartSolveMoves.push({ move: moveStr, time: elapsed });
+    $("smart-live-moves").textContent = String(smartSolveMoves.length);
+  }
+}
 
-    if ($("smart-autosync-toggle").checked) {
-      const smartSolve = {
-        id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-        event: "333", rawMs: res.rawMs, penalty: null, scramble: currentScramble,
-        createdAt: Date.now(), smart: true, tps: res.tps, moves: res.moves,
-      };
-      solves.push(smartSolve); saveSolves(); renderAll();
-      showToast(`Smart solve saved: ${formatTime(res.rawMs, 2)} (${res.tps} TPS)`);
+async function connectSmartCube() {
+  try {
+    // Official cubing.js bluetooth connector with full GAN & GoCube decryption
+    const { connectSmartPuzzle } = await import("https://cdn.cubing.net/v0/js/cubing/bluetooth");
+    activeSmartPuzzle = await connectSmartPuzzle();
+    smartConnected = true;
+
+    const deviceName = activeSmartPuzzle.device?.name || "GAN Smart Cube";
+    $("smart-device-name").textContent = deviceName;
+    $("smart-disconnected-box").classList.add("hidden");
+    $("smart-connected-box").classList.remove("hidden");
+    $("smart-battery-badge").classList.remove("hidden");
+
+    showToast(`Connected to ${deviceName}!`);
+
+    // Listen to move stream
+    activeSmartPuzzle.addAlgLeafListener((e) => {
+      const moveStr = e.latestAlgLeaf.toString();
+      handleIncomingSmartMove(moveStr);
+    });
+
+    // Reset 3D cube to match current scramble
+    const player = $("smart-twisty-player");
+    if (player) {
+      player.alg = "";
+      player.experimentalSetupAlg = currentScramble || "";
     }
-    loadNextScramble("333").then(() => smartEngine.setScramble(currentScramble));
-  };
+    resetSmartScrambleTracker();
+  } catch (err) {
+    if (err.name !== "NotFoundError") {
+      showToast(err.message || "Bluetooth connection failed");
+    }
+  }
+}
 
-  $("smart-connect-btn")?.addEventListener("click", async () => {
-    try {
-      const name = await smartEngine.connect();
-      $("smart-device-name").textContent = name; $("smart-conn-status").textContent = "Connected & Tracking Live";
-      showToast(`Connected to ${name}!`); smartEngine.setScramble(currentScramble);
-    } catch (e) { showToast(e.message || "Connection failed"); }
+function disconnectSmartCube() {
+  try {
+    activeSmartPuzzle?.device?.gatt?.disconnect();
+  } catch {}
+  activeSmartPuzzle = null;
+  smartConnected = false;
+  $("smart-disconnected-box").classList.remove("hidden");
+  $("smart-connected-box").classList.add("hidden");
+  $("smart-battery-badge").classList.add("hidden");
+  showToast("Cube disconnected");
+}
+
+function initSmartCubeUI() {
+  $("smart-connect-btn")?.addEventListener("click", connectSmartCube);
+  $("smart-disconnect-btn")?.addEventListener("click", disconnectSmartCube);
+
+  $("smart-new-scramble-btn")?.addEventListener("click", () => {
+    loadNextScramble("333").then(() => {
+      $("smart-scramble-text").textContent = currentScramble;
+      const player = $("smart-twisty-player");
+      if (player) {
+        player.alg = "";
+        player.experimentalSetupAlg = currentScramble || "";
+      }
+      resetSmartScrambleTracker();
+    });
+  });
+
+  $("smart-reset-cube-btn")?.addEventListener("click", () => {
+    const player = $("smart-twisty-player");
+    if (player) {
+      player.cameraLatitude = 22;
+      player.cameraLongitude = 34;
+      player.alg = "";
+      player.experimentalSetupAlg = currentScramble || "";
+    }
+    showToast("Virtual cube view reset");
   });
 
   $("smart-virtual-btn")?.addEventListener("click", () => {
-    virtualActive = !virtualActive;
-    $("smart-virtual-btn").classList.toggle("active", virtualActive);
-    showToast(virtualActive ? "Keyboard simulator on: press U, D, L, R, F, B" : "Simulator off");
-    smartEngine.setScramble(currentScramble);
+    smartVirtualActive = !smartVirtualActive;
+    $("smart-virtual-btn").classList.toggle("active", smartVirtualActive);
+    showToast(smartVirtualActive ? "Keyboard mode active: press U, D, L, R, F, B" : "Keyboard mode off");
+    resetSmartScrambleTracker();
   });
 
   window.addEventListener("keydown", (e) => {
-    if (!virtualActive || activeTab !== "smart") return;
+    if (!smartVirtualActive || activeTab !== "smart") return;
     const key = e.key.toUpperCase();
     if (["U", "D", "L", "R", "F", "B"].includes(key)) {
       const move = e.shiftKey ? `${key}'` : key;
-      smartEngine.handleTurn(move);
+      handleIncomingSmartMove(move);
     }
   });
 
-  smartEngine.setScramble(currentScramble || "R U R' U'");
+  $("smart-scramble-text").textContent = currentScramble || "Loading...";
+  resetSmartScrambleTracker();
 }
 
 init();
