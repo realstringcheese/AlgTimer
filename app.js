@@ -1,17 +1,16 @@
-rt { EVENT_TO_PUZZLE, CSTIMER_EVENT_MAP, PREMADE_SCENES, QUICK_MOODS, COLOR_PRESETS, SCENE_PRESETS } from "./data.js";
+import { EVENT_TO_PUZZLE, CSTIMER_EVENT_MAP, PREMADE_SCENES, QUICK_MOODS, COLOR_PRESETS, SCENE_PRESETS } from "./data.js";
 import { initTrainer, syncMethodViews, onTrainerTabVisible, renderImprovementView, handleImprovementKeyDown, handleImprovementKeyUp, handleImprovementPointerUp, reloadTrainerReps, renderIsoCubeSVG, getCubeFromScramble } from "./trainer.js";
 import { initCloud, signInGoogle, signOutGoogle, scheduleCloudPush } from "./cloud.js";
+import { initCubes, handleVcKeyDown, mountVcCube, mountSmartCube, renderVcStatsAndHistory } from "./cubes.js";
 
 // === STORAGE KEYS & DEFAULTS ===
 let randomScrambleForEvent = null;
 const STORAGE_SOLVES_KEY = "algtimer_solves_v1";
-const STORAGE_VC_SOLVES_KEY = "algtimer_vc_solves_v1";
 const STORAGE_SETTINGS_KEY = "algtimer_settings_v2";
 const STORAGE_THEME_KEY = "algtimer_theme_v1";
 const STORAGE_CUSTOM_PRESETS_KEY = "algtimer_custom_presets_v1";
 const STORAGE_COLOR_HISTORY_KEY = "algtimer_color_history_v1";
 const STORAGE_ALG_REPS_KEY = "algtimer_alg_reps_v1";
-const STORAGE_GAN_MAC_PREFIX = "algtimer_gan_mac_";
 
 const DEFAULT_THEME = {
   presetId: "c-amber", mood: "amber", bgMode: "color", sceneId: "hearth",
@@ -45,39 +44,29 @@ let activeTheme = loadJSON(STORAGE_THEME_KEY, DEFAULT_THEME, true);
 let savedPresets = loadArray(STORAGE_CUSTOM_PRESETS_KEY);
 let colorHistory = loadArray(STORAGE_COLOR_HISTORY_KEY);
 let solves = loadArray(STORAGE_SOLVES_KEY);
-let vcSolves = loadArray(STORAGE_VC_SOLVES_KEY);
 
-let scrambleHistory = [];
-let historyIndex = -1;
-
+let scrambleHistory = [], historyIndex = -1;
 let draftTheme = null, uploadedBgDataUrl = null, draftUploadedBgDataUrl = null;
 let activeTab = "timer", activeStudioTab = "presets", activeColorSlot = "bgColor";
 let wheelHSV = { h: 0, s: 0, v: 0.04 }, isDraggingWheel = false;
 let advStatsOpen = false, advStatsViewMode = "all", showAllSolvesInList = false, greetedUid = null;
-
 let timerState = "idle", activeTrigger = null, holdTimeoutId = null, startTime = 0, rafId = null;
 let suppressNextClick = false, toastTimeoutId = null, pbTimeoutId = null;
 let currentScramble = "", prefetchedScramble = null, prefetchedEvent = null, selectedSolveId = null, scramblerLoadPromise = null;
 
 let globalAudioCtx = null;
 function getAudioContext() {
-  if (!globalAudioCtx) {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) globalAudioCtx = new AC();
-  }
-  if (globalAudioCtx && globalAudioCtx.state === "suspended") {
-    globalAudioCtx.resume().catch(() => {});
-  }
+  if (!globalAudioCtx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) globalAudioCtx = new AC(); }
+  if (globalAudioCtx && globalAudioCtx.state === "suspended") globalAudioCtx.resume().catch(() => {});
   return globalAudioCtx;
 }
 
 const $ = (id) => document.getElementById(id);
 const appEl = $("app"), bgMediaEl = $("bg-media"), bgDimEl = $("bg-dim"), confettiCanvas = $("confetti-canvas");
-const navTabs = document.querySelectorAll(".nav-tab");
-const navGroups = document.querySelectorAll(".nav-group");
+const navTabs = document.querySelectorAll(".nav-tab"), navGroups = document.querySelectorAll(".nav-group");
 const viewTimer = $("view-timer"), viewAlgs = $("view-algs"), viewImprovement = $("view-improvement"), viewGuide = $("view-guide"), viewSmart = $("view-smart"), viewVc = $("view-vc");
 const topbarEventPill = $("topbar-event-pill"), topbarAo5Pill = $("topbar-ao5-pill"), eventSelect = $("event-select");
-const scramblePlayer = $("scramble-player"), previewModeBadge = $("preview-mode-badge"), toggleDimBtn = $("toggle-dim-btn"), resetCamBtn = $("reset-cam-btn");
+const previewModeBadge = $("preview-mode-badge"), toggleDimBtn = $("toggle-dim-btn"), resetCamBtn = $("reset-cam-btn");
 const trendFlattenBtn = $("trend-flatten-btn"), trendRangeSelect = $("trend-range-select"), sparklineWrap = $("sparkline-wrap");
 const editGoalBtn = $("edit-goal-btn"), goalTargetLabel = $("goal-target-label"), goalCurrentLabel = $("goal-current-label"), goalFill = $("goal-fill");
 const scrambleArea = $("scramble-area"), scrambleTextEl = $("scramble-text"), scrambleStatusEl = $("scramble-status"), newScrambleBtn = $("new-scramble-btn"), copyScrambleBtn = $("copy-scramble-btn"), inspTogglePill = $("insp-toggle-pill");
@@ -96,7 +85,7 @@ function showTooltip(text, x, y) {
   advChartTooltip.textContent = text; advChartTooltip.classList.remove("hidden");
   advChartTooltip.style.left = `${x}px`; advChartTooltip.style.top = `${y}px`;
 }
-function hideTooltip() { if (advChartTooltip) advChartTooltip.classList.add("hidden"); }
+function hideTooltip() { advChartTooltip?.classList.add("hidden"); }
 
 function openBgDB() {
   return new Promise((resolve, reject) => {
@@ -127,18 +116,15 @@ function ensureScramblerLoaded() {
     scramblerLoadPromise = importWithTimeout("https://cdn.cubing.net/v0/js/cubing/scramble", 8000)
       .then((mod) => {
         randomScrambleForEvent = mod.randomScrambleForEvent;
-        if (timerState === "idle" && scrambleStatusEl?.textContent.includes("Offline")) loadNextScramble(settings.event);
+        if (timerState === "idle" && scrambleStatusEl?.textContent?.includes("Offline")) loadNextScramble(settings.event);
         return true;
       }).catch(() => { scramblerLoadPromise = null; return false; });
   }
   return scramblerLoadPromise;
 }
 
-// === COLLAPSIBLE TAB GROUPS & NAVIGATION ===
-const SHORT_TAB_NAMES = {
-  vc: "VC", smart: "Smart", algs: "Algs", improvement: "Improve", guide: "Guide",
-};
-
+// === COLLAPSIBLE TAB GROUPS ===
+const SHORT_TAB_NAMES = { vc: "VC", smart: "Smart", algs: "Algs", improvement: "Improve", guide: "Guide" };
 function syncNavGroupIndicators() {
   navGroups.forEach((grp) => {
     const activeChild = grp.querySelector(".nav-tab.active");
@@ -147,51 +133,35 @@ function syncNavGroupIndicators() {
     if (tag) tag.textContent = activeChild ? `• ${SHORT_TAB_NAMES[activeChild.dataset.tab] || activeChild.textContent}` : "";
   });
 }
-
 navGroups.forEach((grp) => {
-  const toggleBtn = grp.querySelector(".nav-group-toggle");
-  toggleBtn?.addEventListener("click", () => {
-    const willOpen = !grp.classList.contains("open");
-    if (willOpen && window.innerWidth < 1360) {
-      navGroups.forEach((other) => {
-        if (other !== grp) {
-          other.classList.remove("open");
-          other.querySelector(".nav-group-toggle")?.setAttribute("aria-expanded", "false");
-        }
-      });
+  const btn = grp.querySelector(".nav-group-toggle");
+  btn?.addEventListener("click", () => {
+    const open = !grp.classList.contains("open");
+    if (open && window.innerWidth < 1360) {
+      navGroups.forEach((o) => { if (o !== grp) { o.classList.remove("open"); o.querySelector(".nav-group-toggle")?.setAttribute("aria-expanded", "false"); } });
     }
-    grp.classList.toggle("open", willOpen);
-    toggleBtn.setAttribute("aria-expanded", String(willOpen));
-    toggleBtn.blur();
+    grp.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); btn.blur();
   });
 });
 
 function switchTab(tabName) {
   activeTab = tabName;
   navTabs.forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
-
   navGroups.forEach((grp) => {
     if (grp.querySelector(`.nav-tab[data-tab="${tabName}"]`)) {
-      grp.classList.add("open");
-      grp.querySelector(".nav-group-toggle")?.setAttribute("aria-expanded", "true");
+      grp.classList.add("open"); grp.querySelector(".nav-group-toggle")?.setAttribute("aria-expanded", "true");
     }
   });
   syncNavGroupIndicators();
-
   if (viewTimer) viewTimer.classList.toggle("hidden", tabName !== "timer");
   if (viewAlgs) viewAlgs.classList.toggle("hidden", tabName !== "algs");
   if (viewImprovement) viewImprovement.classList.toggle("hidden", tabName !== "improvement");
   if (viewGuide) viewGuide.classList.toggle("hidden", tabName !== "guide");
   if (viewSmart) viewSmart.classList.toggle("hidden", tabName !== "smart");
   if (viewVc) viewVc.classList.toggle("hidden", tabName !== "vc");
-
   onTrainerTabVisible(tabName);
-  if (tabName === "vc") {
-    renderVcStatsAndHistory();
-    requestAnimationFrame(() => mountVcCube());
-  } else if (tabName === "smart") {
-    requestAnimationFrame(() => mountSmartCube());
-  }
+  if (tabName === "vc") { renderVcStatsAndHistory(); requestAnimationFrame(() => mountVcCube()); }
+  else if (tabName === "smart") { requestAnimationFrame(() => mountSmartCube()); }
 }
 
 async function init() {
@@ -201,8 +171,7 @@ async function init() {
   });
 
   currentScramble = localFallbackScramble(settings.event);
-  scrambleHistory = [currentScramble];
-  historyIndex = 0;
+  scrambleHistory = [currentScramble]; historyIndex = 0;
 
   if (scrambleTextEl) scrambleTextEl.textContent = currentScramble;
   if (scrambleStatusEl) scrambleStatusEl.textContent = "Connecting WCA...";
@@ -210,12 +179,15 @@ async function init() {
   if (eventSelect) eventSelect.value = settings.event;
   if (trendRangeSelect) trendRangeSelect.value = settings.trendRange;
 
-  applySettingsToUI();
-  applyThemeToDOM(activeTheme, uploadedBgDataUrl);
-  drawColorWheel();
-  syncMethodViews();
-  syncNavGroupIndicators();
-  renderAll();
+  applySettingsToUI(); applyThemeToDOM(activeTheme, uploadedBgDataUrl);
+  drawColorWheel(); syncMethodViews(); syncNavGroupIndicators(); renderAll();
+
+  initCubes({
+    getSettings: () => settings, getActiveTab: () => activeTab, getCurrentScramble: () => currentScramble,
+    loadNextScramble, generateScramble, formatTime, formatSolve, getEffectiveMs, calculateBest,
+    calculateTrimmedAverage, triggerConfetti, showToast, renderIsoCubeSVG, getCubeFromScramble,
+    addMainSolve: (s) => { solves.push(s); saveSolves(); renderAll(); },
+  });
 
   initCloud((user, info) => {
     const inBtn = $("google-signin-btn"), outBtn = $("google-signout-btn");
@@ -229,15 +201,12 @@ async function init() {
         if (user.photoURL) $("profile-avatar").innerHTML = `<img src="${user.photoURL}" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;">`;
         else $("profile-avatar").textContent = (name[0] || "C").toUpperCase();
       }
-
       if (greetedUid !== user.uid) { greetedUid = user.uid; closeModals(); showToast(`Signed in as ${name}!`); }
-
       if (info?.cloudData) {
         const cSolves = Array.isArray(info.cloudData.solves) ? info.cloudData.solves : [];
         const seen = new Set(solves.map((s) => s.id)); let added = 0;
         cSolves.forEach((cs) => { if (!seen.has(cs.id)) { solves.push(cs); seen.add(cs.id); added++; } });
         if (added > 0) { solves.sort((a, b) => a.createdAt - b.createdAt); localStorage.setItem(STORAGE_SOLVES_KEY, JSON.stringify(solves)); }
-
         if (info.cloudData.algReps) {
           const localReps = loadJSON(STORAGE_ALG_REPS_KEY, {});
           for (const [k, arr] of Object.entries(info.cloudData.algReps)) {
@@ -245,23 +214,19 @@ async function init() {
             if (Array.isArray(arr)) arr.forEach((r) => { if (!seenR.has(r.createdAt)) cur.push(r); });
             localReps[k] = cur.sort((a, b) => a.createdAt - b.createdAt);
           }
-          localStorage.setItem(STORAGE_ALG_REPS_KEY, JSON.stringify(localReps));
-          reloadTrainerReps();
+          localStorage.setItem(STORAGE_ALG_REPS_KEY, JSON.stringify(localReps)); reloadTrainerReps();
         }
         if (!localStorage.getItem(STORAGE_THEME_KEY) && info.cloudData.theme) {
           activeTheme = { ...DEFAULT_THEME, ...info.cloudData.theme };
-          localStorage.setItem(STORAGE_THEME_KEY, JSON.stringify(activeTheme));
-          applyThemeToDOM(activeTheme, uploadedBgDataUrl);
+          localStorage.setItem(STORAGE_THEME_KEY, JSON.stringify(activeTheme)); applyThemeToDOM(activeTheme, uploadedBgDataUrl);
         }
         if (!localStorage.getItem(STORAGE_SETTINGS_KEY) && info.cloudData.settings) {
           settings = { ...DEFAULT_SETTINGS, ...info.cloudData.settings };
-          localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
-          applySettingsToUI(); syncMethodViews();
+          localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings)); applySettingsToUI(); syncMethodViews();
         }
         renderAll(); pushAllToCloud();
         if (info.cloudData.algStatus && !localStorage.getItem("algtimer_alg_status_v1")) {
-          localStorage.setItem("algtimer_alg_status_v1", JSON.stringify(info.cloudData.algStatus));
-          reloadTrainerReps();
+          localStorage.setItem("algtimer_alg_status_v1", JSON.stringify(info.cloudData.algStatus)); reloadTrainerReps();
         }
       }
     } else {
@@ -273,60 +238,36 @@ async function init() {
     }
   });
 
-  $("google-signin-btn")?.addEventListener("click", async () => {
-    try { const res = await signInGoogle(); if (res?.error) showToast(res.error); } catch (e) { showToast(e?.message || "Sign-in failed"); }
-  });
+  $("google-signin-btn")?.addEventListener("click", async () => { try { const r = await signInGoogle(); if (r?.error) showToast(r.error); } catch (e) { showToast(e?.message || "Sign-in failed"); } });
   $("google-signout-btn")?.addEventListener("click", () => signOutGoogle());
 
   uploadedBgDataUrl = await loadUploadedBg();
   if (uploadedBgDataUrl) applyThemeToDOM(activeTheme, uploadedBgDataUrl);
 
   ensureScramblerLoaded().then((ok) => { if (ok) { if (timerState === "idle") loadNextScramble(settings.event); } else if (scrambleStatusEl) scrambleStatusEl.textContent = "Offline fallback (Wi-Fi)"; });
-  importWithTimeout("https://cdn.cubing.net/v0/js/cubing/twisty", 12000)
-    .then(() => { updateScramblePreview(); if (activeTab === "vc") mountVcCube(true); if (activeTab === "smart") mountSmartCube(true); })
-    .catch(() => { if (previewModeBadge) previewModeBadge.textContent = "Offline"; });
+  importWithTimeout("https://cdn.cubing.net/v0/js/cubing/twisty", 12000).then(() => { updateScramblePreview(); if (activeTab === "vc") mountVcCube(true); if (activeTab === "smart") mountSmartCube(true); }).catch(() => { if (previewModeBadge) previewModeBadge.textContent = "Offline"; });
   customElements.whenDefined("scramble-display").then(() => updateScramblePreview());
-
-  initSmartCubeUI();
-  initVirtualCubeUI();
+  customElements.whenDefined("twisty-player").then(() => { if (activeTab === "vc") mountVcCube(true); if (activeTab === "smart") mountSmartCube(true); });
 }
 
-function showToast(msg) {
-  if (!toastEl) return;
-  toastEl.textContent = msg; toastEl.classList.remove("hidden");
-  clearTimeout(toastTimeoutId);
-  toastTimeoutId = setTimeout(() => toastEl.classList.add("hidden"), 3200);
-}
+function showToast(msg) { if (!toastEl) return; toastEl.textContent = msg; toastEl.classList.remove("hidden"); clearTimeout(toastTimeoutId); toastTimeoutId = setTimeout(() => toastEl.classList.add("hidden"), 3200); }
 
 // === COLOR WHEEL & THEME STUDIO ===
-function hexToRgb(hex) {
-  const c = (hex || "#000000").replace("#", ""), full = c.length === 3 ? c.split("").map((x) => x + x).join("") : c;
-  const n = parseInt(full, 16); return Number.isNaN(n) ? { r: 10, g: 10, b: 10 } : { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
-}
+function hexToRgb(hex) { const c = (hex || "#000000").replace("#", ""), f = c.length === 3 ? c.split("").map((x) => x + x).join("") : c, n = parseInt(f, 16); return Number.isNaN(n) ? { r: 10, g: 10, b: 10 } : { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }; }
 const hexToRgba = (hex, a) => { const { r, g, b } = hexToRgb(hex); return `rgba(${r}, ${g}, ${b}, ${a})`; };
 const isLightColor = (hex) => { const { r, g, b } = hexToRgb(hex); return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62; };
-
-function hsvToHex(h, s, v) {
-  const f = (n) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(Math.min(k, 4 - k, 1), 0); };
-  const toHex = (x) => Math.round(x * 255).toString(16).padStart(2, "0");
-  return `#${toHex(f(5))}${toHex(f(3))}${toHex(f(1))}`;
-}
+function hsvToHex(h, s, v) { const f = (n) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(Math.min(k, 4 - k, 1), 0); }; const t = (x) => Math.round(x * 255).toString(16).padStart(2, "0"); return `#${t(f(5))}${t(f(3))}${t(f(1))}`; }
 function hexToHsv(hex) {
-  const { r: r0, g: g0, b: b0 } = hexToRgb(hex), r = r0 / 255, g = g0 / 255, b = b0 / 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min; let h = 0;
+  const { r: r0, g: g0, b: b0 } = hexToRgb(hex), r = r0 / 255, g = g0 / 255, b = b0 / 255, max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min; let h = 0;
   if (d !== 0) { h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4; h = (h * 60 + 360) % 360; }
   return { h, s: max === 0 ? 0 : d / max, v: max };
 }
 function drawColorWheel() {
-  const canvas = $("color-wheel-canvas");
-  if (!canvas) return;
+  const canvas = $("color-wheel-canvas"); if (!canvas) return;
   const ctx2 = canvas.getContext("2d"), size = 152, c = 76, r = 74, img = ctx2.createImageData(size, size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const dx = x - c, dy = y - c, dist = Math.hypot(dx, dy), idx = (y * size + x) * 4;
-    if (dist <= r) {
-      const { r: cr, g: cg, b: cb } = hexToRgb(hsvToHex((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, dist / r, 1));
-      img.data[idx] = cr; img.data[idx + 1] = cg; img.data[idx + 2] = cb; img.data[idx + 3] = 255;
-    }
+    if (dist <= r) { const { r: cr, g: cg, b: cb } = hexToRgb(hsvToHex((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, dist / r, 1)); img.data[idx] = cr; img.data[idx + 1] = cg; img.data[idx + 2] = cb; img.data[idx + 3] = 255; }
   }
   ctx2.putImageData(img, 0, 0);
 }
@@ -337,15 +278,8 @@ function syncWheelToHex(hex) {
   if ($("wheel-hex-input")) $("wheel-hex-input").value = hex.toUpperCase();
   if ($("wheel-hex-badge")) $("wheel-hex-badge").textContent = hex.toUpperCase();
 }
-function pushColorHistory(hex) {
-  const u = hex.toUpperCase(); if (!/^#[0-9A-F]{6}$/.test(u)) return;
-  colorHistory = [u, ...colorHistory.filter((c) => c !== u)].slice(0, 14);
-  localStorage.setItem(STORAGE_COLOR_HISTORY_KEY, JSON.stringify(colorHistory)); renderColorHistory();
-}
-function applyDraftSlotColor(hex) {
-  if (!draftTheme) return;
-  draftTheme[activeColorSlot] = hex; syncWheelToHex(hex); renderColorSlots(); applyThemeToDOM(draftTheme, draftUploadedBgDataUrl);
-}
+function pushColorHistory(hex) { const u = hex.toUpperCase(); if (!/^#[0-9A-F]{6}$/.test(u)) return; colorHistory = [u, ...colorHistory.filter((c) => c !== u)].slice(0, 14); localStorage.setItem(STORAGE_COLOR_HISTORY_KEY, JSON.stringify(colorHistory)); renderColorHistory(); }
+function applyDraftSlotColor(hex) { if (!draftTheme) return; draftTheme[activeColorSlot] = hex; syncWheelToHex(hex); renderColorSlots(); applyThemeToDOM(draftTheme, draftUploadedBgDataUrl); }
 function handleWheelPointer(cx, cy) {
   const rect = $("color-wheel-canvas").getBoundingClientRect(), c = rect.width / 2, r = c - 2;
   let dx = cx - rect.left - c, dy = cy - rect.top - c, dist = Math.hypot(dx, dy);
@@ -365,13 +299,10 @@ $("clear-history-btn")?.addEventListener("click", () => { colorHistory = []; loc
 
 function applyThemeToDOM(theme, uploadedImg) {
   const root = document.documentElement.style, lightBase = isLightColor(theme.sidebarColor), bBase = lightBase ? "#000000" : "#ffffff";
-  root.setProperty("--bg-primary", theme.bgColor);
-  root.setProperty("--sidebar-bg-rgba", hexToRgba(theme.sidebarColor, theme.sidebarAlpha / 100));
-  root.setProperty("--sidebar-blur", `${theme.sidebarBlur}px`);
-  root.setProperty("--card-bg-rgba", hexToRgba(theme.cardColor, Math.min(0.95, (theme.sidebarAlpha + 4) / 100)));
+  root.setProperty("--bg-primary", theme.bgColor); root.setProperty("--sidebar-bg-rgba", hexToRgba(theme.sidebarColor, theme.sidebarAlpha / 100));
+  root.setProperty("--sidebar-blur", `${theme.sidebarBlur}px`); root.setProperty("--card-bg-rgba", hexToRgba(theme.cardColor, Math.min(0.95, (theme.sidebarAlpha + 4) / 100)));
   root.setProperty("--scramble-bg-rgba", theme.scrambleBox ? hexToRgba(theme.scrambleColor, 0.72) : "rgba(0,0,0,0)");
-  root.setProperty("--border-color", hexToRgba(bBase, lightBase ? 0.14 : 0.1));
-  root.setProperty("--border-strong", hexToRgba(bBase, lightBase ? 0.28 : 0.22));
+  root.setProperty("--border-color", hexToRgba(bBase, lightBase ? 0.14 : 0.1)); root.setProperty("--border-strong", hexToRgba(bBase, lightBase ? 0.28 : 0.22));
   root.setProperty("--text-primary", theme.textColor); root.setProperty("--text-secondary", theme.mutedColor);
   root.setProperty("--accent-color", theme.accentColor); root.setProperty("--accent-contrast", isLightColor(theme.accentColor) ? "#0a0a0a" : "#ffffff");
   root.setProperty("--state-idle", theme.textColor); root.setProperty("--state-holding", theme.holdingColor); root.setProperty("--state-ready", theme.readyColor); root.setProperty("--state-running", theme.textColor);
@@ -379,17 +310,11 @@ function applyThemeToDOM(theme, uploadedImg) {
   root.setProperty("--bg-blur", `${theme.bgBlur}px`); root.setProperty("--bg-dim", String(theme.bgDim / 100)); root.setProperty("--bg-pos-y", `${theme.bgPosY}%`); root.setProperty("--bg-scale", String(theme.bgScale / 100));
 
   if (bgMediaEl && bgDimEl) {
-    if (theme.bgMode === "scene") {
-      const sc = PREMADE_SCENES.find((s) => s.id === theme.sceneId) || PREMADE_SCENES[0];
-      bgMediaEl.style.backgroundImage = sc.uri; bgMediaEl.style.opacity = "1"; bgDimEl.style.display = "block";
-    } else if (theme.bgMode === "upload" && uploadedImg) {
-      bgMediaEl.style.backgroundImage = `url("${uploadedImg}")`; bgMediaEl.style.opacity = "1"; bgDimEl.style.display = "block";
-    } else {
-      bgMediaEl.style.backgroundImage = "none"; bgMediaEl.style.opacity = "0"; bgDimEl.style.display = "none";
-    }
+    if (theme.bgMode === "scene") { const sc = PREMADE_SCENES.find((s) => s.id === theme.sceneId) || PREMADE_SCENES[0]; bgMediaEl.style.backgroundImage = sc.uri; bgMediaEl.style.opacity = "1"; bgDimEl.style.display = "block"; }
+    else if (theme.bgMode === "upload" && uploadedImg) { bgMediaEl.style.backgroundImage = `url("${uploadedImg}")`; bgMediaEl.style.opacity = "1"; bgDimEl.style.display = "block"; }
+    else { bgMediaEl.style.backgroundImage = "none"; bgMediaEl.style.opacity = "0"; bgDimEl.style.display = "none"; }
   }
-  timerCore?.classList.toggle("has-backdrop", Boolean(theme.timerBackdrop));
-  scrambleArea?.classList.toggle("has-box", Boolean(theme.scrambleBox));
+  timerCore?.classList.toggle("has-backdrop", Boolean(theme.timerBackdrop)); scrambleArea?.classList.toggle("has-box", Boolean(theme.scrambleBox));
 }
 
 function openThemeStudio() { draftTheme = JSON.parse(JSON.stringify(activeTheme)); draftUploadedBgDataUrl = uploadedBgDataUrl; syncStudioUI(); $("theme-modal")?.classList.remove("hidden"); }
@@ -398,9 +323,8 @@ async function applyThemeStudio() {
   if (!draftTheme) return;
   activeTheme = JSON.parse(JSON.stringify(draftTheme));
   if (draftUploadedBgDataUrl && draftUploadedBgDataUrl !== uploadedBgDataUrl) { uploadedBgDataUrl = draftUploadedBgDataUrl; await saveUploadedBg(uploadedBgDataUrl); }
-  localStorage.setItem(STORAGE_THEME_KEY, JSON.stringify(activeTheme));
-  applyThemeToDOM(activeTheme, uploadedBgDataUrl); draftTheme = null; $("theme-modal")?.classList.add("hidden");
-  pushAllToCloud(); showToast("Theme applied!");
+  localStorage.setItem(STORAGE_THEME_KEY, JSON.stringify(activeTheme)); applyThemeToDOM(activeTheme, uploadedBgDataUrl);
+  draftTheme = null; $("theme-modal")?.classList.add("hidden"); pushAllToCloud(); showToast("Theme applied!");
 }
 
 function syncStudioUI() {
@@ -408,26 +332,19 @@ function syncStudioUI() {
   renderQuickMoods(); renderPresets(); renderGallery(); renderColorSlots(); renderColorHistory();
   $("theme-timer-box").checked = Boolean(draftTheme.timerBackdrop); $("theme-scramble-box").checked = Boolean(draftTheme.scrambleBox);
   document.querySelectorAll(".source-tab").forEach((b) => b.classList.toggle("active", b.dataset.bgMode === draftTheme.bgMode));
-  $("bg-source-scene").classList.toggle("hidden", draftTheme.bgMode !== "scene");
-  $("bg-source-upload").classList.toggle("hidden", draftTheme.bgMode !== "upload");
+  $("bg-source-scene").classList.toggle("hidden", draftTheme.bgMode !== "scene"); $("bg-source-upload").classList.toggle("hidden", draftTheme.bgMode !== "upload");
   $("bg-sliders-panel").classList.toggle("hidden", draftTheme.bgMode === "color");
   $("upload-status-text").textContent = draftUploadedBgDataUrl ? "Custom photo loaded" : "Upload your own wallpaper";
-  $("theme-bg-blur").value = draftTheme.bgBlur; $("bg-blur-val").textContent = `${draftTheme.bgBlur}px`;
-  $("theme-bg-dim").value = draftTheme.bgDim; $("bg-dim-val").textContent = `${draftTheme.bgDim}%`;
-  $("theme-bg-posy").value = draftTheme.bgPosY; $("bg-posy-val").textContent = `${draftTheme.bgPosY}%`;
-  $("theme-bg-scale").value = draftTheme.bgScale; $("bg-scale-val").textContent = `${draftTheme.bgScale}%`;
-  $("theme-sidebar-alpha").value = draftTheme.sidebarAlpha; $("sidebar-alpha-val").textContent = `${draftTheme.sidebarAlpha}%`;
-  $("theme-sidebar-blur").value = draftTheme.sidebarBlur; $("sidebar-blur-val").textContent = `${draftTheme.sidebarBlur}px`;
-  $("theme-radius").value = draftTheme.radius; $("radius-val").textContent = `${draftTheme.radius}px`;
+  [["theme-bg-blur", "bgBlur", "bg-blur-val", "px"], ["theme-bg-dim", "bgDim", "bg-dim-val", "%"], ["theme-bg-posy", "bgPosY", "bg-posy-val", "%"], ["theme-bg-scale", "bgScale", "bg-scale-val", "%"], ["theme-sidebar-alpha", "sidebarAlpha", "sidebar-alpha-val", "%"], ["theme-sidebar-blur", "sidebarBlur", "sidebar-blur-val", "px"], ["theme-radius", "radius", "radius-val", "px"]].forEach(([id, k, lbl, suf]) => {
+    $(id).value = draftTheme[k]; $(lbl).textContent = `${draftTheme[k]}${suf}`;
+  });
   $("theme-timer-font").value = draftTheme.timerFont; $("theme-ui-font").value = draftTheme.uiFont;
   $("wheel-slot-name").textContent = (COLOR_SLOTS.find((s) => s.key === activeColorSlot) || COLOR_SLOTS[0]).label;
   syncWheelToHex(draftTheme[activeColorSlot]);
 }
 function renderQuickMoods() {
-  const wrap = $("accent-pills"); if (!wrap) return;
-  wrap.innerHTML = "";
-  const cur = QUICK_MOODS.find((m) => m.id === draftTheme.mood);
-  $("active-mood-label").textContent = cur ? cur.name.toUpperCase() : "CUSTOM";
+  const wrap = $("accent-pills"); if (!wrap) return; wrap.innerHTML = "";
+  const cur = QUICK_MOODS.find((m) => m.id === draftTheme.mood); $("active-mood-label").textContent = cur ? cur.name.toUpperCase() : "CUSTOM";
   QUICK_MOODS.forEach((m) => {
     const b = document.createElement("button"); b.type = "button"; b.className = `accent-pill ${draftTheme.mood === m.id ? "active" : ""}`;
     b.innerHTML = `<span class="accent-dot" style="background:${m.dot}"></span><span>${m.name}</span>`;
@@ -436,24 +353,23 @@ function renderQuickMoods() {
   });
 }
 function renderPresets() {
-  const makeCard = (p, isCust = false) => {
+  const mk = (p, isC = false) => {
     const c = document.createElement("div"); c.className = `preset-card ${draftTheme.presetId === p.id ? "active" : ""}`;
     let ts = `background: linear-gradient(135deg, ${p.theme.bgColor} 55%, ${p.theme.accentColor} 100%)`;
     if (p.theme.bgMode === "scene") { const sc = PREMADE_SCENES.find((s) => s.id === p.theme.sceneId); if (sc) ts = `background-image: ${sc.uri}`; }
-    c.innerHTML = `<div class="preset-thumb" style="${ts}"></div><div class="preset-meta"><strong>${p.name}</strong><small>${p.desc || "Custom"}</small></div>${isCust ? `<button class="preset-del" data-del="${p.id}" type="button">✕</button>` : ""}`;
+    c.innerHTML = `<div class="preset-thumb" style="${ts}"></div><div class="preset-meta"><strong>${p.name}</strong><small>${p.desc || "Custom"}</small></div>${isC ? `<button class="preset-del" data-del="${p.id}" type="button">✕</button>` : ""}`;
     c.addEventListener("click", (e) => {
       if (e.target.closest("[data-del]")) { e.stopPropagation(); savedPresets = savedPresets.filter((x) => x.id !== p.id); localStorage.setItem(STORAGE_CUSTOM_PRESETS_KEY, JSON.stringify(savedPresets)); renderPresets(); return; }
       draftTheme = { ...DEFAULT_THEME, ...p.theme, presetId: p.id }; applyThemeToDOM(draftTheme, draftUploadedBgDataUrl); syncStudioUI();
     });
     return c;
   };
-  if ($("color-presets-grid")) { $("color-presets-grid").innerHTML = ""; COLOR_PRESETS.forEach((p) => $("color-presets-grid").appendChild(makeCard(p))); }
-  if ($("scene-presets-grid")) { $("scene-presets-grid").innerHTML = ""; SCENE_PRESETS.forEach((p) => $("scene-presets-grid").appendChild(makeCard(p))); }
-  if ($("saved-presets-grid")) { $("saved-presets-grid").innerHTML = ""; $("saved-presets-section")?.classList.toggle("hidden", !savedPresets.length); savedPresets.forEach((p) => $("saved-presets-grid").appendChild(makeCard(p, true))); }
+  if ($("color-presets-grid")) { $("color-presets-grid").innerHTML = ""; COLOR_PRESETS.forEach((p) => $("color-presets-grid").appendChild(mk(p))); }
+  if ($("scene-presets-grid")) { $("scene-presets-grid").innerHTML = ""; SCENE_PRESETS.forEach((p) => $("scene-presets-grid").appendChild(mk(p))); }
+  if ($("saved-presets-grid")) { $("saved-presets-grid").innerHTML = ""; $("saved-presets-section")?.classList.toggle("hidden", !savedPresets.length); savedPresets.forEach((p) => $("saved-presets-grid").appendChild(mk(p, true))); }
 }
 function renderGallery() {
-  const g = $("gallery-grid"); if (!g) return;
-  g.innerHTML = "";
+  const g = $("gallery-grid"); if (!g) return; g.innerHTML = "";
   PREMADE_SCENES.forEach((sc) => {
     const it = document.createElement("button"); it.type = "button"; it.className = `gallery-item ${draftTheme.sceneId === sc.id ? "active" : ""}`;
     it.style.backgroundImage = sc.uri; it.textContent = sc.name;
@@ -462,23 +378,19 @@ function renderGallery() {
   });
 }
 function renderColorSlots() {
-  const w = $("color-slots"); if (!w) return;
-  w.innerHTML = "";
+  const w = $("color-slots"); if (!w) return; w.innerHTML = "";
   COLOR_SLOTS.forEach((slot) => {
     const b = document.createElement("button"); b.type = "button"; b.className = `color-slot-btn ${activeColorSlot === slot.key ? "active" : ""}`;
     b.innerHTML = `<span>${slot.label}</span><span class="slot-swatch" style="background:${draftTheme[slot.key]}"></span>`;
-    b.addEventListener("click", () => { activeColorSlot = slot.key; syncStudioUI(); });
-    w.appendChild(b);
+    b.addEventListener("click", () => { activeColorSlot = slot.key; syncStudioUI(); }); w.appendChild(b);
   });
 }
 function renderColorHistory() {
-  const w = $("color-history-swatches"); if (!w) return;
-  w.innerHTML = "";
+  const w = $("color-history-swatches"); if (!w) return; w.innerHTML = "";
   const list = colorHistory.length ? colorHistory : [...new Set(COLOR_SLOTS.map((s) => (draftTheme || activeTheme)[s.key].toUpperCase()))];
   list.forEach((hex) => {
     const sw = document.createElement("button"); sw.type = "button"; sw.className = "hist-swatch"; sw.style.background = hex; sw.title = hex;
-    sw.addEventListener("click", () => { applyDraftSlotColor(hex); pushColorHistory(hex); });
-    w.appendChild(sw);
+    sw.addEventListener("click", () => { applyDraftSlotColor(hex); pushColorHistory(hex); }); w.appendChild(sw);
   });
 }
 
@@ -487,20 +399,12 @@ $("close-theme-btn")?.addEventListener("click", cancelThemeStudio);
 $("cancel-theme-btn")?.addEventListener("click", cancelThemeStudio);
 $("apply-theme-btn")?.addEventListener("click", applyThemeStudio);
 document.querySelectorAll(".studio-tab").forEach((t) => t.addEventListener("click", () => {
-  activeStudioTab = t.dataset.studioTab;
-  document.querySelectorAll(".studio-tab").forEach((x) => x.classList.toggle("active", x === t));
-  $("studio-pane-presets").classList.toggle("hidden", activeStudioTab !== "presets");
-  $("studio-pane-custom").classList.toggle("hidden", activeStudioTab !== "custom");
+  activeStudioTab = t.dataset.studioTab; document.querySelectorAll(".studio-tab").forEach((x) => x.classList.toggle("active", x === t));
+  $("studio-pane-presets").classList.toggle("hidden", activeStudioTab !== "presets"); $("studio-pane-custom").classList.toggle("hidden", activeStudioTab !== "custom");
 }));
-document.querySelectorAll(".source-tab").forEach((t) => t.addEventListener("click", () => {
-  draftTheme.bgMode = t.dataset.bgMode; draftTheme.presetId = null; applyThemeToDOM(draftTheme, draftUploadedBgDataUrl); syncStudioUI();
-}));
+document.querySelectorAll(".source-tab").forEach((t) => t.addEventListener("click", () => { draftTheme.bgMode = t.dataset.bgMode; draftTheme.presetId = null; applyThemeToDOM(draftTheme, draftUploadedBgDataUrl); syncStudioUI(); }));
 $("upload-bg-btn")?.addEventListener("click", () => { $("bg-image-input").value = ""; $("bg-image-input").click(); });
-$("bg-image-input")?.addEventListener("change", () => {
-  const f = $("bg-image-input").files?.[0]; if (!f) return;
-  const r = new FileReader(); r.onload = () => { draftUploadedBgDataUrl = r.result; draftTheme.bgMode = "upload"; draftTheme.presetId = null; applyThemeToDOM(draftTheme, draftUploadedBgDataUrl); syncStudioUI(); };
-  r.readAsDataURL(f);
-});
+$("bg-image-input")?.addEventListener("change", () => { const f = $("bg-image-input").files?.[0]; if (!f) return; const r = new FileReader(); r.onload = () => { draftUploadedBgDataUrl = r.result; draftTheme.bgMode = "upload"; draftTheme.presetId = null; applyThemeToDOM(draftTheme, draftUploadedBgDataUrl); syncStudioUI(); }; r.readAsDataURL(f); });
 $("theme-timer-box")?.addEventListener("change", () => { draftTheme.timerBackdrop = $("theme-timer-box").checked; applyThemeToDOM(draftTheme, draftUploadedBgDataUrl); });
 $("theme-scramble-box")?.addEventListener("change", () => { draftTheme.scrambleBox = $("theme-scramble-box").checked; applyThemeToDOM(draftTheme, draftUploadedBgDataUrl); });
 [["theme-bg-blur", "bgBlur", "bg-blur-val", "px"], ["theme-bg-dim", "bgDim", "bg-dim-val", "%"], ["theme-bg-posy", "bgPosY", "bg-posy-val", "%"], ["theme-bg-scale", "bgScale", "bg-scale-val", "%"], ["theme-sidebar-alpha", "sidebarAlpha", "sidebar-alpha-val", "%"], ["theme-sidebar-blur", "sidebarBlur", "sidebar-blur-val", "px"], ["theme-radius", "radius", "radius-val", "px"]].forEach(([id, k, lbl, suf]) => {
@@ -509,115 +413,71 @@ $("theme-scramble-box")?.addEventListener("change", () => { draftTheme.scrambleB
 $("theme-timer-font")?.addEventListener("change", () => { draftTheme.timerFont = $("theme-timer-font").value; applyThemeToDOM(draftTheme, draftUploadedBgDataUrl); });
 $("theme-ui-font")?.addEventListener("change", () => { draftTheme.uiFont = $("theme-ui-font").value; applyThemeToDOM(draftTheme, draftUploadedBgDataUrl); });
 $("save-custom-preset-btn")?.addEventListener("click", () => {
-  if (!draftTheme) return;
-  const name = prompt("Name your custom theme preset:", "My Custom Vibe");
-  if (!name || !name.trim()) return;
-  const id = `custom-${Date.now()}`;
-  savedPresets.push({ id, name: name.trim(), desc: "Custom saved vibe", theme: { ...draftTheme, presetId: id } });
-  localStorage.setItem(STORAGE_CUSTOM_PRESETS_KEY, JSON.stringify(savedPresets));
-  draftTheme.presetId = id; renderPresets(); showToast(`Saved "${name.trim()}"`);
+  if (!draftTheme) return; const name = prompt("Name your custom theme preset:", "My Custom Vibe"); if (!name || !name.trim()) return;
+  const id = `custom-${Date.now()}`; savedPresets.push({ id, name: name.trim(), desc: "Custom saved vibe", theme: { ...draftTheme, presetId: id } });
+  localStorage.setItem(STORAGE_CUSTOM_PRESETS_KEY, JSON.stringify(savedPresets)); draftTheme.presetId = id; renderPresets(); showToast(`Saved "${name.trim()}"`);
 });
 
 // === SCRAMBLES, INSPECTION & MAIN TIMER ===
 let inspStartTime = null, inspIntervalId = null, inspWarned8 = false, inspWarned12 = false, pendingPenalty = null, armingInspTrigger = null;
-
 function playBeep(freq = 880, dur = 0.09) {
   if (!settings.inspectionAudio) return;
   try {
-    const c = getAudioContext();
-    if (!c) return;
-    const o = c.createOscillator(), g = c.createGain();
-    o.type = "sine"; o.frequency.setValueAtTime(freq, c.currentTime);
-    g.gain.setValueAtTime(0.08, c.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
-    o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + dur);
+    const c = getAudioContext(); if (!c) return; const o = c.createOscillator(), g = c.createGain();
+    o.type = "sine"; o.frequency.setValueAtTime(freq, c.currentTime); g.gain.setValueAtTime(0.08, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur); o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + dur);
   } catch {}
 }
-
 function localFallbackScramble(eventId) {
   const pick = (a) => a[Math.floor(Math.random() * a.length)], mods = ["", "'", "2"];
-  const gen = (faces, len) => {
-    const out = []; let last = "", prev2 = "";
-    for (let i = 0; i < len; i++) { let f; do { f = pick(faces); } while (f === last || (f[0] === last[0] && f === prev2)); prev2 = last; last = f; out.push(f + pick(mods)); }
-    return out.join(" ");
-  };
+  const gen = (faces, len) => { const out = []; let last = "", prev2 = ""; for (let i = 0; i < len; i++) { let f; do { f = pick(faces); } while (f === last || (f[0] === last[0] && f === prev2)); prev2 = last; last = f; out.push(f + pick(mods)); } return out.join(" "); };
   if (eventId === "222") return gen(["U", "R", "F"], 9);
   if (eventId === "444") return gen(["U", "D", "R", "L", "F", "B", "Uw", "Rw", "Fw"], 40);
   if (eventId === "555") return gen(["U", "D", "R", "L", "F", "B", "Uw", "Dw", "Rw", "Lw", "Fw", "Bw"], 60);
   if (eventId === "666" || eventId === "777") return gen(["U", "D", "R", "L", "F", "B", "Uw", "Dw", "Rw", "Lw", "Fw", "Bw", "3Uw", "3Rw", "3Fw"], 80);
-  if (eventId === "pyram") return gen(["U", "L", "R", "B"], 10);
-  if (eventId === "skewb") return gen(["U", "L", "R", "B"], 9);
+  if (eventId === "pyram" || eventId === "skewb") return gen(["U", "L", "R", "B"], eventId === "pyram" ? 10 : 9);
   return gen(["U", "D", "R", "L", "F", "B"], 20);
 }
-
 async function generateScramble(eventId) {
   if (!randomScrambleForEvent) { ensureScramblerLoaded(); return { text: localFallbackScramble(eventId), offline: true }; }
   return { text: (await randomScrambleForEvent(eventId)).toString(), offline: false };
 }
-
 async function loadNextScramble(eventId, isBackwards = false) {
   if (scrambleStatusEl) scrambleStatusEl.textContent = "Generating...";
-  if (isBackwards && historyIndex > 0) {
-    historyIndex--;
-    currentScramble = scrambleHistory[historyIndex];
-  } else if (!isBackwards && historyIndex < scrambleHistory.length - 1) {
-    historyIndex++;
-    currentScramble = scrambleHistory[historyIndex];
-  } else {
+  if (isBackwards && historyIndex > 0) { historyIndex--; currentScramble = scrambleHistory[historyIndex]; }
+  else if (!isBackwards && historyIndex < scrambleHistory.length - 1) { historyIndex++; currentScramble = scrambleHistory[historyIndex]; }
+  else {
     try {
-      let r = (prefetchedScramble && prefetchedEvent === eventId) ? prefetchedScramble : await generateScramble(eventId);
-      currentScramble = r.text;
-      scrambleHistory.push(currentScramble);
-      historyIndex = scrambleHistory.length - 1;
+      const r = (prefetchedScramble && prefetchedEvent === eventId) ? prefetchedScramble : await generateScramble(eventId);
+      currentScramble = r.text; scrambleHistory.push(currentScramble); historyIndex = scrambleHistory.length - 1;
       if (!r.offline) prefetchScramble(eventId);
-    } catch (err) {
-      currentScramble = localFallbackScramble(eventId);
-      scrambleHistory.push(currentScramble);
-      historyIndex = scrambleHistory.length - 1;
-    }
+    } catch { currentScramble = localFallbackScramble(eventId); scrambleHistory.push(currentScramble); historyIndex = scrambleHistory.length - 1; }
   }
-
   if (eventId === settings.event) {
     if (scrambleTextEl) scrambleTextEl.textContent = currentScramble;
     if (scrambleStatusEl) scrambleStatusEl.textContent = "";
     updateScramblePreview();
   }
 }
-async function prefetchScramble(eventId) {
-  try { const n = await generateScramble(eventId); if (eventId === settings.event && !n.offline) { prefetchedScramble = n; prefetchedEvent = eventId; } } catch {}
-}
+async function prefetchScramble(eventId) { try { const n = await generateScramble(eventId); if (eventId === settings.event && !n.offline) { prefetchedScramble = n; prefetchedEvent = eventId; } } catch {} }
 
 function updateScramblePreview() {
   const dim = settings.event === "clock" ? "2D" : settings.previewDim;
   if (previewModeBadge) previewModeBadge.textContent = dim;
   if (toggleDimBtn) toggleDimBtn.textContent = settings.previewDim === "3D" ? "Switch to 2D" : "Switch to 3D";
-
-  const host = $("preview-box") || $("scramble-player")?.parentElement;
-  if (!host) return;
-
-  if (customElements.get("scramble-display")) {
-    host.innerHTML = `<scramble-display id="scramble-player" event="${settings.event}" scramble="${currentScramble || ''}" visualization="${dim}"></scramble-display>`;
-  } else if (customElements.get("twisty-player")) {
-    const puzzle = EVENT_TO_PUZZLE[settings.event] || "3x3x3";
-    host.innerHTML = `<twisty-player id="scramble-player" puzzle="${puzzle}" visualization="${dim}" experimental-setup-alg="${currentScramble || ''}" background="none" control-panel="none" hint-facelets="none" camera-latitude="25" camera-longitude="32"></twisty-player>`;
-  } else {
-    const cube = getCubeFromScramble(currentScramble || "");
-    host.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${renderIsoCubeSVG(cube, 27, 105, 92, "0 0 210 185")}</div>`;
-  }
+  const host = $("preview-box") || $("scramble-player")?.parentElement; if (!host) return;
+  if (customElements.get("scramble-display")) host.innerHTML = `<scramble-display id="scramble-player" event="${settings.event}" scramble="${currentScramble || ''}" visualization="${dim}"></scramble-display>`;
+  else if (customElements.get("twisty-player")) host.innerHTML = `<twisty-player id="scramble-player" puzzle="${EVENT_TO_PUZZLE[settings.event] || "3x3x3"}" visualization="${dim}" experimental-setup-alg="${currentScramble || ''}" background="none" control-panel="none" hint-facelets="none" camera-latitude="25" camera-longitude="32"></twisty-player>`;
+  else host.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${renderIsoCubeSVG(getCubeFromScramble(currentScramble || ""), 27, 105, 92, "0 0 210 185")}</div>`;
 }
-
 toggleDimBtn?.addEventListener("click", () => { toggleDimBtn.blur(); updateSetting("previewDim", settings.previewDim === "3D" ? "2D" : "3D"); updateScramblePreview(); });
 resetCamBtn?.addEventListener("click", () => { resetCamBtn.blur(); try { const sp = $("scramble-player"); if (sp) { sp.cameraLatitude = 30; sp.cameraLongitude = 35; } } catch {} });
 
 function setTimerState(next) {
-  timerState = next;
-  if (timerZone) {
-    timerZone.dataset.state = next;
-    if (next !== "inspecting") delete timerZone.dataset.inspWarn;
-  }
+  timerState = next; if (timerZone) { timerZone.dataset.state = next; if (next !== "inspecting") delete timerZone.dataset.inspWarn; }
   const hideUI = (next === "running" || next === "inspecting") && settings.focusMode;
   appEl?.classList.toggle("is-running", hideUI); document.body.classList.toggle("is-solving", hideUI);
   if (hideUI) { advStatsOpen = false; advStatsDrawer?.classList.add("hidden"); }
-
   if (!timerHintText) return;
   if (next === "idle") timerHintText.textContent = settings.inspection ? "Tap SPACE or CLICK to inspect (15s)" : "Hold SPACE or CLICK to ready";
   else if (next === "inspecting") timerHintText.textContent = "Inspecting • Hold SPACE/CLICK to start (ESC cancels)";
@@ -625,51 +485,37 @@ function setTimerState(next) {
   else if (next === "ready") { if (timerDisplay) timerDisplay.textContent = formatTime(0, settings.decimals); timerHintText.textContent = "Release to start"; }
   else if (next === "running") timerHintText.textContent = "Running";
 }
-
 function startInspection() {
-  getAudioContext();
-  clearInterval(inspIntervalId); inspStartTime = performance.now(); inspWarned8 = false; inspWarned12 = false; pendingPenalty = null;
+  getAudioContext(); clearInterval(inspIntervalId); inspStartTime = performance.now(); inspWarned8 = false; inspWarned12 = false; pendingPenalty = null;
   pbBanner?.classList.add("hidden"); lastSolveActions?.classList.add("hidden"); setTimerState("inspecting"); updateInspectionDisplay();
   inspIntervalId = setInterval(() => {
-    if (inspStartTime === null) return;
-    const elapsed = performance.now() - inspStartTime;
-    if (elapsed >= 8000 && !inspWarned8) { inspWarned8 = true; playBeep(880, 0.08); }
-    if (elapsed >= 12000 && !inspWarned12) { inspWarned12 = true; playBeep(1046, 0.09); setTimeout(() => playBeep(1046, 0.09), 130); }
-    if (elapsed >= 17000 && timerState === "inspecting") {
+    if (inspStartTime === null) return; const el = performance.now() - inspStartTime;
+    if (el >= 8000 && !inspWarned8) { inspWarned8 = true; playBeep(880, 0.08); }
+    if (el >= 12000 && !inspWarned12) { inspWarned12 = true; playBeep(1046, 0.09); setTimeout(() => playBeep(1046, 0.09), 130); }
+    if (el >= 17000 && timerState === "inspecting") {
       clearInterval(inspIntervalId); inspIntervalId = null; inspStartTime = null; playBeep(220, 0.22);
       solves.push({ id: String(Date.now() + Math.random()), event: settings.event, rawMs: 1, penalty: "DNF", scramble: currentScramble, createdAt: Date.now() });
-      saveSolves(); setTimerState("idle"); renderAll(); showToast("Inspection > 17s — DNF"); loadNextScramble(settings.event);
-      return;
+      saveSolves(); setTimerState("idle"); renderAll(); showToast("Inspection > 17s — DNF"); loadNextScramble(settings.event); return;
     }
     if (timerState === "inspecting") updateInspectionDisplay();
   }, 50);
 }
 function updateInspectionDisplay() {
-  if (inspStartTime === null || !timerDisplay || !timerZone) return;
-  const elapsed = performance.now() - inspStartTime;
-  if (elapsed < 15000) {
-    timerDisplay.textContent = String(Math.ceil((15000 - elapsed) / 1000));
-    if (elapsed >= 12000) timerZone.dataset.inspWarn = "12"; else delete timerZone.dataset.inspWarn;
-  } else { timerDisplay.textContent = "+2"; timerZone.dataset.inspWarn = "plus2"; }
+  if (inspStartTime === null || !timerDisplay || !timerZone) return; const el = performance.now() - inspStartTime;
+  if (el < 15000) { timerDisplay.textContent = String(Math.ceil((15000 - el) / 1000)); if (el >= 12000) timerZone.dataset.inspWarn = "12"; else delete timerZone.dataset.inspWarn; }
+  else { timerDisplay.textContent = "+2"; timerZone.dataset.inspWarn = "plus2"; }
 }
 function cancelInspection() { clearInterval(inspIntervalId); inspIntervalId = null; inspStartTime = null; pendingPenalty = null; armingInspTrigger = null; setTimerState("idle"); renderAll(); }
 function beginHold(trig) {
-  if (timerState !== "idle" && timerState !== "inspecting") return;
-  getAudioContext();
-  activeTrigger = trig; clearTimeout(holdTimeoutId); pbBanner?.classList.add("hidden");
+  if (timerState !== "idle" && timerState !== "inspecting") return; getAudioContext(); activeTrigger = trig; clearTimeout(holdTimeoutId); pbBanner?.classList.add("hidden");
   if (settings.holdDelayMs <= 0) { setTimerState("ready"); return; }
   setTimerState("holding"); holdTimeoutId = setTimeout(() => { if (timerState === "holding") setTimerState("ready"); }, settings.holdDelayMs);
 }
-function cancelHold() {
-  clearTimeout(holdTimeoutId); holdTimeoutId = null; activeTrigger = null;
-  if (inspStartTime !== null) { setTimerState("inspecting"); updateInspectionDisplay(); } else { setTimerState("idle"); renderAll(); }
-}
+function cancelHold() { clearTimeout(holdTimeoutId); holdTimeoutId = null; activeTrigger = null; if (inspStartTime !== null) { setTimerState("inspecting"); updateInspectionDisplay(); } else { setTimerState("idle"); renderAll(); } }
 function startTimer() {
   clearTimeout(holdTimeoutId); holdTimeoutId = null; activeTrigger = null;
-  if (inspStartTime !== null) {
-    const ie = performance.now() - inspStartTime; clearInterval(inspIntervalId); inspIntervalId = null; inspStartTime = null;
-    pendingPenalty = ie > 17000 ? "DNF" : ie > 15000 ? "+2" : null;
-  } else pendingPenalty = null;
+  if (inspStartTime !== null) { const ie = performance.now() - inspStartTime; clearInterval(inspIntervalId); inspIntervalId = null; inspStartTime = null; pendingPenalty = ie > 17000 ? "DNF" : ie > 15000 ? "+2" : null; }
+  else pendingPenalty = null;
   startTime = performance.now(); setTimerState("running"); lastSolveActions?.classList.add("hidden");
   const tick = () => { if (timerState !== "running") return; if (timerDisplay) timerDisplay.textContent = formatTime(performance.now() - startTime, settings.decimals); rafId = requestAnimationFrame(tick); };
   rafId = requestAnimationFrame(tick);
@@ -677,28 +523,21 @@ function startTimer() {
 function stopTimer(stopTrig) {
   const stopTime = performance.now(); cancelAnimationFrame(rafId); rafId = null;
   const elapsedMs = Math.max(1, Math.round(stopTime - startTime)); activeTrigger = stopTrig; setTimerState("stopping");
-  const prev = getCurrentEventSolves();
-  const solve = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), event: settings.event, rawMs: elapsedMs, penalty: pendingPenalty, scramble: currentScramble, createdAt: Date.now() };
-  pendingPenalty = null;
-  if (timerDisplay) timerDisplay.textContent = formatSolve(solve, settings.decimals);
+  const prev = getCurrentEventSolves(), solve = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), event: settings.event, rawMs: elapsedMs, penalty: pendingPenalty, scramble: currentScramble, createdAt: Date.now() };
+  pendingPenalty = null; if (timerDisplay) timerDisplay.textContent = formatSolve(solve, settings.decimals);
   lastSolveActions?.classList.remove("hidden"); lastPlus2Btn?.classList.remove("active"); lastDnfBtn?.classList.remove("active");
-  solves.push(solve);
-  setTimeout(() => { saveSolves(); renderAll(); checkAndCelebratePB(prev, solve); loadNextScramble(settings.event); }, 0);
+  solves.push(solve); setTimeout(() => { saveSolves(); renderAll(); checkAndCelebratePB(prev, solve); loadNextScramble(settings.event); }, 0);
 }
 function finishStopCycle() { if (timerState === "stopping") { activeTrigger = null; setTimerState("idle"); } }
 
-const isModalOpen = () =>
-  !$("theme-modal")?.classList.contains("hidden") ||
-  !$("settings-modal")?.classList.contains("hidden") ||
-  !$("solve-modal")?.classList.contains("hidden") ||
-  !$("profile-modal")?.classList.contains("hidden");
+const isModalOpen = () => [$("theme-modal"), $("settings-modal"), $("solve-modal"), $("profile-modal")].some((m) => m && !m.classList.contains("hidden"));
 
 window.addEventListener("keydown", (e) => {
-  if (isModalOpen()) { if (e.key === "Escape") { if (!$("theme-modal")?.classList.contains("hidden")) cancelThemeStudio(); else closeModals(); } return; }
+  if (isModalOpen()) { if (e.key === "Escape") { if ($("theme-modal") && !$("theme-modal").classList.contains("hidden")) cancelThemeStudio(); else closeModals(); } return; }
   if (activeTab === "improvement") { handleImprovementKeyDown(e); return; }
   if (activeTab === "vc") { handleVcKeyDown(e); return; }
   if (activeTab !== "timer") return;
-  if (e.key === "Escape" && (timerState === "inspecting" || timerState === "holding" || timerState === "ready")) { clearTimeout(holdTimeoutId); holdTimeoutId = null; activeTrigger = null; cancelInspection(); return; }
+  if (e.key === "Escape" && ["inspecting", "holding", "ready"].includes(timerState)) { clearTimeout(holdTimeoutId); holdTimeoutId = null; activeTrigger = null; cancelInspection(); return; }
   if (e.code === "Space") {
     e.preventDefault(); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     if (e.repeat) return;
@@ -716,16 +555,10 @@ window.addEventListener("keyup", (e) => {
   else if (timerState === "ready" && activeTrigger === "space") startTimer();
   else if (timerState === "stopping" && activeTrigger === "space") finishStopCycle();
 });
-window.addEventListener("pointerdown", (e) => {
-  if (timerState !== "running") return;
-  if (e.pointerType === "mouse" && e.button !== 0) return;
-  e.preventDefault(); e.stopPropagation(); suppressNextClick = true; setTimeout(() => (suppressNextClick = false), 100); stopTimer("pointer");
-}, { capture: true });
+window.addEventListener("pointerdown", (e) => { if (timerState !== "running" || (e.pointerType === "mouse" && e.button !== 0)) return; e.preventDefault(); e.stopPropagation(); suppressNextClick = true; setTimeout(() => (suppressNextClick = false), 100); stopTimer("pointer"); }, { capture: true });
 window.addEventListener("click", (e) => { if (suppressNextClick) { e.preventDefault(); e.stopPropagation(); suppressNextClick = false; } }, { capture: true });
 timerZone?.addEventListener("pointerdown", (e) => {
-  if (isModalOpen() || activeTab !== "timer") return;
-  if (e.pointerType === "mouse" && e.button !== 0) return;
-  if (e.target.closest("button, select, input, a, .scramble-text")) return;
+  if (isModalOpen() || activeTab !== "timer" || (e.pointerType === "mouse" && e.button !== 0) || e.target.closest("button, select, input, a, .scramble-text")) return;
   if (timerState === "idle") { e.preventDefault(); if (settings.inspection) armingInspTrigger = "pointer"; else beginHold("pointer"); }
   else if (timerState === "inspecting") { e.preventDefault(); beginHold("pointer"); }
 });
@@ -739,7 +572,7 @@ window.addEventListener("pointerup", () => {
 window.addEventListener("pointercancel", () => { armingInspTrigger = null; if (timerState === "holding" || timerState === "ready") cancelHold(); else if (timerState === "stopping") finishStopCycle(); });
 window.addEventListener("blur", () => { armingInspTrigger = null; if (timerState === "holding" || timerState === "ready") cancelHold(); else if (timerState === "stopping") finishStopCycle(); });
 
-// === STATS, SPARKLINE, ADVANCED ANALYTICS & PB CELEBRATIONS ===
+// === STATS, SPARKLINE & ADVANCED ANALYTICS ===
 const getEffectiveMs = (s) => s.penalty === "DNF" ? Infinity : s.penalty === "+2" ? s.rawMs + 2000 : s.rawMs;
 function formatTime(ms, dec = 2) {
   if (ms === Infinity || ms == null || Number.isNaN(ms)) return "DNF";
@@ -748,31 +581,24 @@ function formatTime(ms, dec = 2) {
   return m > 0 ? `${m}:${String(s).padStart(2, "0")}.${f}` : `${s}.${f}`;
 }
 const formatSolve = (s, dec = 2) => s.penalty === "DNF" ? "DNF" : s.penalty === "+2" ? `${formatTime(getEffectiveMs(s), dec)}+` : formatTime(getEffectiveMs(s), dec);
-
 function calculateTrimmedAverage(list, size) {
   if (list.length < size) return null;
-  const trimCount = Math.ceil(size * 0.05);
-  const windowSolves = list.slice(-size).map(getEffectiveMs).sort((a, b) => a - b);
-  const dnfCount = windowSolves.filter((t) => t === Infinity).length;
-  if (dnfCount > trimCount) return Infinity;
-  const counted = windowSolves.slice(trimCount, size - trimCount);
-  return counted.reduce((a, t) => a + t, 0) / counted.length;
+  const trim = Math.ceil(size * 0.05), win = list.slice(-size).map(getEffectiveMs).sort((a, b) => a - b);
+  if (win.filter((t) => t === Infinity).length > trim) return Infinity;
+  const c = win.slice(trim, size - trim); return c.reduce((a, t) => a + t, 0) / c.length;
 }
-
 function calculateSessionMean(list) { const v = list.map(getEffectiveMs).filter((t) => t !== Infinity); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : (list.length ? Infinity : null); }
 function calculateBest(list) { const v = list.map(getEffectiveMs).filter((t) => t !== Infinity); return v.length ? Math.min(...v) : (list.length ? Infinity : null); }
 const getCurrentEventSolves = () => solves.filter((s) => s.event === settings.event);
 function calculateMeanOfSlice(sl) { const t = sl.map(getEffectiveMs); return t.some((x) => x === Infinity) ? Infinity : t.reduce((a, b) => a + b, 0) / t.length; }
 function getBestRollingAvg(list, size, isMean = false) {
-  if (list.length < size) return null;
-  let best = Infinity;
+  if (list.length < size) return null; let best = Infinity;
   for (let i = size; i <= list.length; i++) { const val = isMean ? calculateMeanOfSlice(list.slice(i - size, i)) : calculateTrimmedAverage(list.slice(i - size, i), size); if (val !== null && val < best) best = val; }
   return best === Infinity ? null : best;
 }
 
 function triggerConfetti() {
-  if (!confettiCanvas) return;
-  const ctx2 = confettiCanvas.getContext("2d"); confettiCanvas.width = window.innerWidth; confettiCanvas.height = window.innerHeight;
+  if (!confettiCanvas) return; const ctx2 = confettiCanvas.getContext("2d"); confettiCanvas.width = window.innerWidth; confettiCanvas.height = window.innerHeight;
   const cols = [activeTheme.accentColor, activeTheme.textColor, activeTheme.readyColor, "#ffffff"], cx = confettiCanvas.width / 2, cy = confettiCanvas.height * 0.45;
   const parts = Array.from({ length: 65 }, () => { const a = Math.random() * Math.PI * 2, sp = 3 + Math.random() * 8; return { x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 3, sz: 4 + Math.random() * 4, col: cols[Math.floor(Math.random() * cols.length)], a: 1, r: Math.random() * 6, vr: (Math.random() - 0.5) * 0.25 }; });
   const step = () => {
@@ -782,7 +608,6 @@ function triggerConfetti() {
   };
   requestAnimationFrame(step);
 }
-
 function checkAndCelebratePB(prevList, newSolve) {
   const nt = getEffectiveMs(newSolve); if (nt === Infinity) return;
   const full = [...prevList, newSolve], recs = [], pBest = calculateBest(prevList);
@@ -800,42 +625,25 @@ function renderSparkline(eventSolves) {
   const indexed = eventSolves.map((s, idx) => ({ num: idx + 1, ms: getEffectiveMs(s), label: formatSolve(s, settings.decimals) })).filter((d) => d.ms !== Infinity);
   const data = indexed.slice(-(settings.trendRange === "all" ? indexed.length : Number(settings.trendRange)));
   if (data.length < 2) { sparklineWrap.innerHTML = `<span class="sparkline-empty">Complete 2+ solves for graph</span>`; return; }
-
   let series;
   if (settings.trendFlatten) {
     const numSec = Math.min(4, data.length), bSize = data.length / numSec; series = [];
-    for (let b = 0; b < numSec; b++) {
-      const sI = Math.round(b * bSize), eI = Math.min(data.length, Math.round((b + 1) * bSize)), sl = data.slice(sI, Math.max(sI + 1, eI));
-      const avg = sl.reduce((a, x) => a + x.ms, 0) / sl.length;
-      series.push({ num: `Part ${b + 1} (#${sl[0].num}–${sl[sl.length - 1].num})`, plotMs: avg, label: `${formatTime(avg, settings.decimals)} avg` });
-    }
+    for (let b = 0; b < numSec; b++) { const sI = Math.round(b * bSize), eI = Math.min(data.length, Math.round((b + 1) * bSize)), sl = data.slice(sI, Math.max(sI + 1, eI)), avg = sl.reduce((a, x) => a + x.ms, 0) / sl.length; series.push({ num: `Part ${b + 1} (#${sl[0].num}–${sl[sl.length - 1].num})`, plotMs: avg, label: `${formatTime(avg, settings.decimals)} avg` }); }
   } else series = data.map((d) => ({ num: `#${d.num}`, plotMs: d.ms, label: d.label }));
-
   const rMin = Math.min(...series.map((s) => s.plotMs)), rMax = Math.max(...series.map((s) => s.plotMs)), bSpan = Math.max(200, rMax - rMin);
   const padMs = settings.trendFlatten ? Math.max(800, bSpan * 0.35) : 0, min = Math.max(0, rMin - padMs), max = rMax + padMs, span = Math.max(1, max - min);
   const w = 260, h = 98, pad = 16, clampY = (ms) => Math.max(pad, Math.min(h - pad, h - pad - ((ms - min) / span) * (h - pad * 2)));
-  const coords = series.map((d, i) => ({ ...d, x: pad + (i / (series.length - 1)) * (w - pad * 2), y: clampY(d.plotMs) }));
-  const poly = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
-
+  const coords = series.map((d, i) => ({ ...d, x: pad + (i / (series.length - 1)) * (w - pad * 2), y: clampY(d.plotMs) })), poly = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
   let trendLineSvg = "";
   if (settings.trendFlatten && coords.length >= 3) {
     const n = coords.length, sX = (n * (n - 1)) / 2, sXX = (n * (n - 1) * (2 * n - 1)) / 6, sY = coords.reduce((a, c) => a + c.plotMs, 0), sXY = coords.reduce((a, c, i) => a + i * c.plotMs, 0);
     const slp = (n * sXX - sX * sX) ? (n * sXY - sX * sY) / (n * sXX - sX * sX) : 0, icp = (sY - slp * sX) / n;
     trendLineSvg = `<line x1="${coords[0].x.toFixed(1)}" y1="${clampY(icp).toFixed(1)}" x2="${coords[n - 1].x.toFixed(1)}" y2="${clampY(icp + slp * (n - 1)).toFixed(1)}" stroke="currentColor" stroke-opacity="0.3" stroke-dasharray="4 3" stroke-width="1.4" />`;
   }
-
   const dotR = settings.trendFlatten ? 3.5 : (coords.length <= 40 ? 2.1 : 0), hitStep = Math.max(1, Math.floor(coords.length / 35));
-  const dots = coords.map((c, i) => `
-    ${dotR ? `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${dotR}" fill="currentColor" stroke="var(--card-bg-rgba)" stroke-width="1.2" opacity="0.95" />` : ""}
-    ${i % hitStep === 0 || i === coords.length - 1 ? `<circle class="spark-hit" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="10" fill="transparent" data-tip="${c.num} • ${c.label}" style="cursor:pointer;" />` : ""}
-  `).join("");
-
+  const dots = coords.map((c, i) => `${dotR ? `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${dotR}" fill="currentColor" stroke="var(--card-bg-rgba)" stroke-width="1.2" opacity="0.95" />` : ""}${i % hitStep === 0 || i === coords.length - 1 ? `<circle class="spark-hit" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="10" fill="transparent" data-tip="${c.num} • ${c.label}" style="cursor:pointer;" />` : ""}`).join("");
   sparklineWrap.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" style="color: var(--accent-color)">${settings.trendFlatten ? `<text x="6" y="11" fill="currentColor" opacity="0.45" font-size="8" font-family="monospace">${formatTime(rMax, 1)}</text><text x="6" y="${h - 3}" fill="currentColor" opacity="0.45" font-size="8" font-family="monospace">${formatTime(rMin, 1)}</text>` : ""}${trendLineSvg}<polyline fill="none" stroke="currentColor" stroke-width="${settings.trendFlatten ? 2.2 : 1.8}" stroke-opacity="0.95" stroke-linejoin="round" points="${poly}" />${dots}</svg>`;
-  sparklineWrap.querySelectorAll(".spark-hit").forEach((hit) => {
-    hit.addEventListener("pointerenter", (e) => showTooltip(hit.dataset.tip, e.clientX, e.clientY));
-    hit.addEventListener("pointermove", (e) => showTooltip(hit.dataset.tip, e.clientX, e.clientY));
-    hit.addEventListener("pointerleave", hideTooltip);
-  });
+  sparklineWrap.querySelectorAll(".spark-hit").forEach((hit) => { hit.addEventListener("pointerenter", (e) => showTooltip(hit.dataset.tip, e.clientX, e.clientY)); hit.addEventListener("pointermove", (e) => showTooltip(hit.dataset.tip, e.clientX, e.clientY)); hit.addEventListener("pointerleave", hideTooltip); });
 }
 
 function renderAdvancedStats(eventSolves) {
@@ -844,20 +652,15 @@ function renderAdvancedStats(eventSolves) {
   const dnfC = eventSolves.filter((s) => s.penalty === "DNF").length, p2C = eventSolves.filter((s) => s.penalty === "+2").length;
   if (advStatsSubtitle) advStatsSubtitle.textContent = `${eventSolves.length} solves (${valid.length} valid, ${dnfC} DNF, ${p2C} +2)`;
   if (valid.length < 2) { advStatsBody.innerHTML = `<p class="muted-text">Complete at least 2 valid solves to unlock stats.</p>`; return; }
-
   const mean = calculateSessionMean(eventSolves), best = calculateBest(eventSolves), worst = Math.max(...valid);
   const stdDev = Math.sqrt(valid.reduce((acc, t) => acc + (t - mean) ** 2, 0) / valid.length), consistency = Math.max(0, 100 - (stdDev / mean) * 100);
-
   const allB = [{ label: "0–5s", min: 0, max: 5000 }, { label: "5–10s", min: 5000, max: 10000 }, { label: "10–15s", min: 10000, max: 15000 }, { label: "15–20s", min: 15000, max: 20000 }, { label: "20–25s", min: 20000, max: 25000 }, { label: "25–30s", min: 25000, max: 30000 }, { label: "30–45s", min: 30000, max: 45000 }, { label: "45s+", min: 45000, max: Infinity }].map((b) => { const it = valid.filter((t) => t >= b.min && t < b.max); return { ...b, count: it.length, avg: it.length ? it.reduce((a, x) => a + x, 0) / it.length : null }; });
-  const activeB = allB.slice(Math.max(0, allB.findIndex((b) => b.count > 0)), allB.length - [...allB].reverse().findIndex((b) => b.count > 0));
-  const maxB = Math.max(...activeB.map((b) => b.count), 1);
+  const activeB = allB.slice(Math.max(0, allB.findIndex((b) => b.count > 0)), allB.length - [...allB].reverse().findIndex((b) => b.count > 0)), maxB = Math.max(...activeB.map((b) => b.count), 1);
   const bracketsHtml = activeB.map((b) => `<div class="bracket-row chart-tip-target" data-tip="${b.label}: ${b.count} solves (${Math.round((b.count / valid.length) * 100)}%)${b.avg ? ` • Avg ${formatTime(b.avg, dec)}` : ""}"><span>${b.label}</span><div class="bracket-track"><div class="bracket-fill" style="width:${Math.round((b.count / maxB) * 100)}%"></div></div><span class="bracket-val">${b.count} (${Math.round((b.count / valid.length) * 100)}%)</span></div>`).join("");
 
-  const trajW = 360, trajH = 142, tPadL = 36, tPadR = 10, tPadT = 12, tPadB = 20, pbPts = [], rollPts = [], rWin = valid.length >= 12 ? 12 : 3;
-  let rPB = Infinity;
+  const trajW = 360, trajH = 142, tPadL = 36, tPadR = 10, tPadT = 12, tPadB = 20, pbPts = [], rollPts = [], rWin = valid.length >= 12 ? 12 : 3; let rPB = Infinity;
   for (let i = 0; i < valid.length; i++) { if (valid[i] < rPB) rPB = valid[i]; pbPts.push(rPB); const sl = valid.slice(Math.max(0, i - rWin + 1), i + 1); rollPts.push(sl.reduce((a, b) => a + b, 0) / sl.length); }
-  const n = valid.length, sX = (n * (n - 1)) / 2, sXX = (n * (n - 1) * (2 * n - 1)) / 6, sY = valid.reduce((a, b) => a + b, 0), sXY = valid.reduce((a, y, i) => a + i * y, 0);
-  const slp10 = ((n * sXX - sX * sX) ? (n * sXY - sX * sY) / (n * sXX - sX * sX) : 0) * 10;
+  const n = valid.length, sX = (n * (n - 1)) / 2, sXX = (n * (n - 1) * (2 * n - 1)) / 6, sY = valid.reduce((a, b) => a + b, 0), sXY = valid.reduce((a, y, i) => a + i * y, 0), slp10 = ((n * sXX - sX * sX) ? (n * sXY - sX * sY) / (n * sXX - sX * sX) : 0) * 10;
   const slopeText = slp10 <= -20 ? `↗ -${formatTime(Math.abs(slp10), 2)}s / 10` : slp10 >= 20 ? `↘ +${formatTime(slp10, 2)}s / 10` : "→ Steady";
   const tMin = Math.min(...pbPts, ...rollPts), tMax = Math.max(...pbPts, ...rollPts), tSpan = Math.max(1, tMax - tMin), tMid = (tMin + tMax) / 2;
   const tx = (i) => tPadL + (i / (n - 1)) * (trajW - tPadL - tPadR), ty = (v) => tPadT + (1 - (v - tMin) / tSpan) * (trajH - tPadT - tPadB);
@@ -865,12 +668,10 @@ function renderAdvancedStats(eventSolves) {
 
   const hB = Array.from({ length: 24 }, (_, hr) => ({ hr, sum: 0, count: 0, best: Infinity }));
   validEntries.forEach((e) => { const hr = new Date(e.createdAt).getHours(); hB[hr].sum += e.ms; hB[hr].count++; if (e.ms < hB[hr].best) hB[hr].best = e.ms; });
-  const actH = hB.filter((h) => h.count > 0), maxHC = Math.max(...actH.map((h) => h.count), 1), fastH = [...actH].sort((a, b) => (a.sum / a.count) - (b.sum / b.count))[0];
-  const fmtHr = (hr) => hr === 0 ? "12a" : hr < 12 ? `${hr}a` : hr === 12 ? "12p" : `${hr - 12}p`;
+  const actH = hB.filter((h) => h.count > 0), maxHC = Math.max(...actH.map((h) => h.count), 1), fastH = [...actH].sort((a, b) => (a.sum / a.count) - (b.sum / b.count))[0], fmtHr = (hr) => hr === 0 ? "12a" : hr < 12 ? `${hr}a` : hr === 12 ? "12p" : `${hr - 12}p`;
   const hourlyHtml = actH.map((h) => `<div class="tod-col ${fastH && h.hr === fastH.hr ? "best" : ""} chart-tip-target" data-tip="${fmtHr(h.hr)}: ${h.count} solves • ${formatTime(h.sum / h.count, dec)} avg • Best ${formatTime(h.best, dec)}"><span class="tod-time">${h.count}</span><div class="tod-bar-wrap"><div class="tod-bar" style="height:${Math.max(14, Math.round((h.count / maxHC) * 100))}%"></div></div><span class="tod-lbl">${fmtHr(h.hr)}</span></div>`).join("");
 
-  const dayMap = new Map();
-  validEntries.forEach((e) => { const d = new Date(e.createdAt), k = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`, lbl = d.toLocaleDateString(undefined, { month: "short", day: "numeric" }); if (!dayMap.has(k)) dayMap.set(k, { label: lbl, times: [] }); dayMap.get(k).times.push(e.ms); });
+  const dayMap = new Map(); validEntries.forEach((e) => { const d = new Date(e.createdAt), k = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`, lbl = d.toLocaleDateString(undefined, { month: "short", day: "numeric" }); if (!dayMap.has(k)) dayMap.set(k, { label: lbl, times: [] }); dayMap.get(k).times.push(e.ms); });
   const days = [...dayMap.values()].slice(-12), dAvgs = days.map((d) => d.times.reduce((a, b) => a + b, 0) / d.times.length), minDA = Math.min(...dAvgs), maxDA = Math.max(...dAvgs);
   const paceTilesHtml = days.map((d, idx) => { const avg = dAvgs[idx], norm = maxDA > minDA ? 1 - (avg - minDA) / (maxDA - minDA) : 0.7; return `<div class="pace-tile chart-tip-target" data-tip="${d.label}: ${d.times.length} solves • ${formatTime(avg, dec)} avg • Best ${formatTime(Math.min(...d.times), dec)}"><span class="pace-top">${d.label}</span><strong class="pace-main">${formatTime(avg, 2)}</strong><span class="pace-sub">${d.times.length}x</span><div class="pace-bar" style="width:${Math.round(25 + norm * 75)}%; opacity:${(0.35 + norm * 0.65).toFixed(2)}"></div></div>`; }).join("");
 
@@ -912,17 +713,9 @@ function renderAdvancedStats(eventSolves) {
   const tableHtml = `<div id="stats-records-table-card" class="records-table-wrap"><div class="panel-header" style="padding:0.75rem 1rem; border-bottom:1px solid var(--border-color);"><span>Session Records &amp; Rolling Averages</span><span class="muted-text">${valid.length} solves calculated</span></div><table class="records-table"><thead><tr><th>Metric</th><th>Current</th><th>Best Ever</th><th>Details</th></tr></thead><tbody>${rows.map(([m, c, b, note]) => `<tr><td><strong>${m}</strong></td><td class="num">${c}</td><td class="num">${b}</td><td style="color:var(--text-secondary)">${note}</td></tr>`).join("")}</tbody></table></div>`;
 
   advStatsBody.innerHTML = advStatsViewMode === "table" ? tableHtml : advStatsViewMode === "charts" ? chartsHtml : (jumpHtml + chartsHtml + tableHtml);
-
   $("jump-to-table-btn")?.addEventListener("click", () => $("stats-records-table-card")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  $("adv-view-tabs")?.querySelectorAll(".seg-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.sview === advStatsViewMode);
-    btn.onclick = () => { advStatsViewMode = btn.dataset.sview; renderAdvancedStats(eventSolves); };
-  });
-  advStatsBody.querySelectorAll(".chart-tip-target").forEach((el) => {
-    el.addEventListener("pointerenter", (e) => showTooltip(el.dataset.tip, e.clientX, e.clientY));
-    el.addEventListener("pointermove", (e) => showTooltip(el.dataset.tip, e.clientX, e.clientY));
-    el.addEventListener("pointerleave", hideTooltip);
-  });
+  $("adv-view-tabs")?.querySelectorAll(".seg-btn").forEach((btn) => { btn.classList.toggle("active", btn.dataset.sview === advStatsViewMode); btn.onclick = () => { advStatsViewMode = btn.dataset.sview; renderAdvancedStats(eventSolves); }; });
+  advStatsBody.querySelectorAll(".chart-tip-target").forEach((el) => { el.addEventListener("pointerenter", (e) => showTooltip(el.dataset.tip, e.clientX, e.clientY)); el.addEventListener("pointermove", (e) => showTooltip(el.dataset.tip, e.clientX, e.clientY)); el.addEventListener("pointerleave", hideTooltip); });
 }
 
 function renderGoal(ao5) {
@@ -930,8 +723,7 @@ function renderGoal(ao5) {
   if (!goalCurrentLabel || !goalFill) return;
   if (ao5 === null) { goalCurrentLabel.textContent = "Ao5: -"; goalFill.style.width = "0%"; return; }
   if (ao5 === Infinity) { goalCurrentLabel.textContent = "Ao5: DNF"; goalFill.style.width = "10%"; return; }
-  goalCurrentLabel.textContent = `Ao5: ${formatTime(ao5, settings.decimals)}`;
-  goalFill.style.width = `${Math.min(100, Math.max(12, Math.round((settings.goalMs / ao5) * 100)))}%`;
+  goalCurrentLabel.textContent = `Ao5: ${formatTime(ao5, settings.decimals)}`; goalFill.style.width = `${Math.min(100, Math.max(12, Math.round((settings.goalMs / ao5) * 100)))}%`;
 }
 
 function renderAll() {
@@ -962,17 +754,7 @@ function renderAll() {
     const startIdx = showAllSolvesInList ? 0 : Math.max(0, eventSolves.length - 100), htmlRows = [];
     for (let i = eventSolves.length - 1; i >= startIdx; i--) {
       const s = eventSolves[i];
-      htmlRows.push(`
-        <li class="solve-item" data-id="${s.id}">
-          <span class="solve-index">${i + 1}.</span>
-          <span class="solve-time">${formatSolve(s, dec)}${s.smart ? '<span class="smart-dot" title="Verified Smart Cube Solve"></span>' : ''}</span>
-          <div class="solve-item-actions">
-            <button class="mini-btn ${s.penalty === "+2" ? "active" : ""}" data-act="+2" type="button">+2</button>
-            <button class="mini-btn ${s.penalty === "DNF" ? "active" : ""}" data-act="DNF" type="button">DNF</button>
-            <button class="mini-btn" data-act="del" type="button">×</button>
-          </div>
-        </li>
-      `);
+      htmlRows.push(`<li class="solve-item" data-id="${s.id}"><span class="solve-index">${i + 1}.</span><span class="solve-time">${formatSolve(s, dec)}${s.smart ? '<span class="smart-dot" title="Verified Smart Cube Solve"></span>' : ''}</span><div class="solve-item-actions"><button class="mini-btn ${s.penalty === "+2" ? "active" : ""}" data-act="+2" type="button">+2</button><button class="mini-btn ${s.penalty === "DNF" ? "active" : ""}" data-act="DNF" type="button">DNF</button><button class="mini-btn" data-act="del" type="button">×</button></div></li>`);
     }
     if (startIdx > 0) htmlRows.push(`<button id="show-all-btn" class="btn-text full-width" style="padding:0.5rem 0;" type="button">Load all ${eventSolves.length} solves</button>`);
     solveListEl.innerHTML = htmlRows.join("");
@@ -993,13 +775,7 @@ advStatsDrawer?.addEventListener("pointerdown", (e) => e.stopPropagation());
 advStatsDrawer?.addEventListener("wheel", (e) => e.stopPropagation(), { passive: true });
 
 // === NAVIGATION, IMPORT/EXPORT, SETTINGS & PROFILE ===
-navTabs.forEach((btn) => btn.addEventListener("click", () => {
-  if (timerState !== "running") {
-    switchTab(btn.dataset.tab);
-    btn.blur();
-  }
-}));
-
+navTabs.forEach((btn) => btn.addEventListener("click", () => { if (timerState !== "running") { switchTab(btn.dataset.tab); btn.blur(); } }));
 function togglePenalty(id, type) { const s = solves.find((x) => x.id === id); if (!s) return; s.penalty = s.penalty === type ? null : type; saveSolves(); renderAll(); if (selectedSolveId === id) openSolveModal(id); }
 function deleteSolve(id) { solves = solves.filter((x) => x.id !== id); saveSolves(); if (selectedSolveId === id) closeModals(); renderAll(); }
 
@@ -1051,8 +827,8 @@ importFileInput?.addEventListener("change", async () => {
 });
 
 function openSolveModal(id) {
-  const s = solves.find((x) => x.id === id); if (!s) return;
-  selectedSolveId = id; $("solve-modal-time").textContent = formatSolve(s, settings.decimals);
+  const s = solves.find((x) => x.id === id); if (!s) return; selectedSolveId = id;
+  $("solve-modal-time").textContent = formatSolve(s, settings.decimals);
   $("solve-modal-meta").textContent = `${s.event.toUpperCase()} • ${new Date(s.createdAt).toLocaleString()}${s.smart ? ` • Smart (${s.tps || "-"} TPS)` : ""}`;
   $("solve-modal-scramble").textContent = s.scramble || "(no scramble)";
   $("modal-plus2-btn").classList.toggle("active", s.penalty === "+2"); $("modal-dnf-btn").classList.toggle("active", s.penalty === "DNF");
@@ -1112,598 +888,25 @@ $("setting-scramble-size")?.addEventListener("input", () => updateSetting("scram
 $("setting-sidebar-width")?.addEventListener("input", () => updateSetting("sidebarWidth", Number($("setting-sidebar-width").value)));
 
 function pushAllToCloud() {
-  scheduleCloudPush(() => ({
-    solves, settings, theme: activeTheme,
-    algReps: loadJSON(STORAGE_ALG_REPS_KEY, {}),
-    algStatus: loadJSON("algtimer_alg_status_v1", {}),
-  }));
+  scheduleCloudPush(() => ({ solves, settings, theme: activeTheme, algReps: loadJSON(STORAGE_ALG_REPS_KEY, {}), algStatus: loadJSON("algtimer_alg_status_v1", {}) }));
 }
 function saveSolves() { localStorage.setItem(STORAGE_SOLVES_KEY, JSON.stringify(solves)); pushAllToCloud(); }
 function saveSettings() { localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings)); pushAllToCloud(); }
 function loadArray(k) { try { const p = JSON.parse(localStorage.getItem(k)); return Array.isArray(p) ? p : []; } catch { return []; } }
 function loadJSON(k, fb, merge = false) { try { const p = JSON.parse(localStorage.getItem(k)); return p && typeof p === "object" && !Array.isArray(p) ? (merge ? { ...fb, ...p } : p) : fb; } catch { return fb; } }
 
-// === SCRAMBLE NAVIGATION & PENALTY SHORTCUTS ===
+// === SCRAMBLE & PENALTY SHORTCUTS ===
 window.addEventListener("keydown", (e) => {
   if (isModalOpen() || activeTab !== "timer") return;
-  if (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT") return;
-  if (e.code === "ArrowRight") {
-    e.preventDefault();
-    if (timerState === "idle" || timerState === "stopping") loadNextScramble(settings.event, false);
-  } else if (e.code === "ArrowLeft") {
-    e.preventDefault();
-    if (timerState === "idle" || timerState === "stopping") {
-      if (historyIndex > 0) loadNextScramble(settings.event, true);
-      else showToast("No previous scramble");
-    }
-  }
+  if (["INPUT", "SELECT"].includes(document.activeElement?.tagName)) return;
+  if (e.code === "ArrowRight") { e.preventDefault(); if (timerState === "idle" || timerState === "stopping") loadNextScramble(settings.event, false); }
+  else if (e.code === "ArrowLeft") { e.preventDefault(); if (timerState === "idle" || timerState === "stopping") { if (historyIndex > 0) loadNextScramble(settings.event, true); else showToast("No previous scramble"); } }
 });
-
 window.addEventListener("keydown", (e) => {
-  if (isModalOpen() || timerState !== "idle" || activeTab !== "timer") return;
-  if (document.activeElement.tagName === "INPUT") return;
-  const eventSolves = getCurrentEventSolves(), latest = eventSolves[eventSolves.length - 1];
-  if (!latest) return;
+  if (isModalOpen() || timerState !== "idle" || activeTab !== "timer" || document.activeElement?.tagName === "INPUT") return;
+  const latest = getCurrentEventSolves().slice(-1)[0]; if (!latest) return;
   if (e.key.toLowerCase() === "d") { e.preventDefault(); togglePenalty(latest.id, "DNF"); showToast(latest.penalty === "DNF" ? "DNF applied" : "Penalty removed"); }
   if (e.key === "+" || e.key === "2") { e.preventDefault(); togglePenalty(latest.id, "+2"); showToast(latest.penalty === "+2" ? "+2 applied" : "Penalty removed"); }
 });
-
-// === FULL 54-STICKER CUBE ENGINE (SUPPORTS WIDE, SLICE & ROTATIONS) ===
-const VC_FACES = ["U", "R", "F", "D", "L", "B"];
-const VC_OFF = { U: 0, R: 9, F: 18, D: 27, L: 36, B: 45 };
-
-function vcSolvedCube() { return VC_FACES.flatMap((f) => Array(9).fill(f)); }
-function vcRotCW(c, f) {
-  const o = VC_OFF[f], s = c.slice(o, o + 9);
-  const cw = [s[6], s[3], s[0], s[7], s[4], s[1], s[8], s[5], s[2]];
-  for (let i = 0; i < 9; i++) c[o + i] = cw[i];
-}
-function vcCycle4(c, a, b, d, e) {
-  for (let i = 0; i < 3; i++) { const t = c[e[i]]; c[e[i]] = c[d[i]]; c[d[i]] = c[b[i]]; c[b[i]] = c[a[i]]; c[a[i]] = t; }
-}
-function vcMoveCW(c, m) {
-  const O = VC_OFF;
-  if (m === "U") { vcRotCW(c, "U"); vcCycle4(c, [O.F, O.F+1, O.F+2], [O.L, O.L+1, O.L+2], [O.B, O.B+1, O.B+2], [O.R, O.R+1, O.R+2]); }
-  else if (m === "D") { vcRotCW(c, "D"); vcCycle4(c, [O.F+6, O.F+7, O.F+8], [O.R+6, O.R+7, O.R+8], [O.B+6, O.B+7, O.B+8], [O.L+6, O.L+7, O.L+8]); }
-  else if (m === "R") { vcRotCW(c, "R"); vcCycle4(c, [O.F+2, O.F+5, O.F+8], [O.U+2, O.U+5, O.U+8], [O.B+6, O.B+3, O.B], [O.D+2, O.D+5, O.D+8]); }
-  else if (m === "L") { vcRotCW(c, "L"); vcCycle4(c, [O.U, O.U+3, O.U+6], [O.F, O.F+3, O.F+6], [O.D, O.D+3, O.D+6], [O.B+8, O.B+5, O.B+2]); }
-  else if (m === "F") { vcRotCW(c, "F"); vcCycle4(c, [O.U+6, O.U+7, O.U+8], [O.R, O.R+3, O.R+6], [O.D+2, O.D+1, O.D], [O.L+8, O.L+5, O.L+2]); }
-  else if (m === "B") { vcRotCW(c, "B"); vcCycle4(c, [O.U+2, O.U+1, O.U], [O.L, O.L+3, O.L+6], [O.D+6, O.D+7, O.D+8], [O.R+8, O.R+5, O.R+2]); }
-  else if (m === "M") { vcCycle4(c, [O.U+1, O.U+4, O.U+7], [O.F+1, O.F+4, O.F+7], [O.D+1, O.D+4, O.D+7], [O.B+7, O.B+4, O.B+1]); }
-  else if (m === "E") { vcCycle4(c, [O.F+3, O.F+4, O.F+5], [O.R+3, O.R+4, O.R+5], [O.B+3, O.B+4, O.B+5], [O.L+3, O.L+4, O.L+5]); }
-  else if (m === "S") { vcCycle4(c, [O.U+3, O.U+4, O.U+5], [O.R+1, O.R+4, O.R+7], [O.D+5, O.D+4, O.D+3], [O.L+7, O.L+4, O.L+1]); }
-}
-function vcApplyToken(c, tok) {
-  if (!tok) return;
-  let base = tok[0], mod = tok.slice(1);
-  if (mod.startsWith("w")) { base = base.toLowerCase(); mod = mod.slice(1); }
-  const turns = mod.includes("2") ? 2 : mod.includes("'") ? 3 : 1;
-  const wide = { r: ["R", "M", 3], l: ["L", "M", 1], u: ["U", "E", 3], d: ["D", "E", 1], f: ["F", "S", 1], b: ["B", "S", 3] };
-  const rots = { x: [["R", 1], ["M", 3], ["L", 3]], y: [["U", 1], ["E", 3], ["D", 3]], z: [["F", 1], ["S", 1], ["B", 3]] };
-  for (let t = 0; t < turns; t++) {
-    if ("UDRLFBMES".includes(base)) vcMoveCW(c, base);
-    else if (wide[base]) { const [f, sl, st] = wide[base]; vcMoveCW(c, f); for (let k = 0; k < st; k++) vcMoveCW(c, sl); }
-    else if (rots[base]) { for (const [mv, ct] of rots[base]) for (let k = 0; k < ct; k++) vcMoveCW(c, mv); }
-  }
-}
-function vcIsSolved(c) {
-  for (let f = 0; f < 6; f++) {
-    const ref = c[f * 9];
-    for (let i = 1; i < 9; i++) if (c[f * 9 + i] !== ref) return false;
-  }
-  return true;
-}
-
-// === VIRTUAL CUBE (VC) CONTROLLER ===
-let vcCubeState = vcSolvedCube();
-let vcStateMode = "idle"; // "idle" | "inspecting" | "ready" | "solving" | "solved"
-let vcScrambleStr = "";
-let vcAlgHistory = [];
-let vcStartTime = 0, vcRafId = null, vcInspStart = 0, vcInspInterval = null, vcMoveCount = 0;
-let vcPendingPenalty = null;
-
-const VC_KEYMAP = {
-  KeyI: "R", KeyK: "R'", KeyD: "L", KeyE: "L'", KeyJ: "U", KeyF: "U'",
-  KeyS: "D", KeyL: "D'", KeyH: "F", KeyG: "F'", KeyW: "B", KeyO: "B'",
-  KeyX: "M'", Period: "M", Digit5: "M'", Digit6: "M",
-  KeyU: "r", KeyM: "r'", KeyV: "l", KeyR: "l'",
-  Semicolon: "y", KeyA: "y'", KeyT: "x", KeyY: "x", KeyN: "x'", KeyB: "x'", KeyP: "z", KeyQ: "z'",
-};
-
-function setVcStateMode(next) {
-  vcStateMode = next;
-  const stage = document.querySelector(".vc-stage-center");
-  if (stage) stage.dataset.vcState = next;
-  const pill = $("vc-status-pill");
-  if (pill) {
-    pill.textContent = next === "idle" ? "Idle" : next === "inspecting" ? "Inspect" : next === "ready" ? "Ready" : next === "solving" ? "Solving" : "Solved!";
-  }
-}
-
-function mountVcCube(force = false) {
-  const frame = document.querySelector("#view-vc .vc-cube-frame");
-  if (!frame) return;
-
-  if (customElements.get("twisty-player")) {
-    const existing = $("vc-twisty-player");
-    if (!force && existing && existing.dataset.mounted === "1" && existing.offsetWidth > 0) return;
-
-    frame.innerHTML = "";
-    const tp = document.createElement("twisty-player");
-    tp.id = "vc-twisty-player";
-    tp.setAttribute("puzzle", "3x3x3");
-    tp.setAttribute("visualization", "3D");
-    tp.setAttribute("background", "none");
-    tp.setAttribute("control-panel", "none");
-    tp.setAttribute("camera-latitude", "26");
-    tp.setAttribute("camera-longitude", "32");
-    tp.style.width = "100%";
-    tp.style.height = "100%";
-    tp.style.display = "block";
-    tp.dataset.mounted = "1";
-    frame.appendChild(tp);
-
-    try {
-      tp.tempoScale = Number($("vc-speed-select")?.value || 5);
-      tp.experimentalSetupAlg = vcScrambleStr || "";
-      tp.alg = vcAlgHistory.join(" ");
-      if (vcAlgHistory.length) tp.jumpToEnd?.();
-    } catch {}
-  } else {
-    frame.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${renderIsoCubeSVG(vcCubeState, 40, 140, 125, "0 0 280 250")}</div>`;
-    customElements.whenDefined("twisty-player").then(() => {
-      if (activeTab === "vc") mountVcCube(true);
-    });
-  }
-}
-
-function mountSmartCube(force = false) {
-  const frame = document.querySelector("#view-smart .smart-cube-frame");
-  if (!frame) return;
-
-  if (customElements.get("twisty-player")) {
-    const existing = $("smart-twisty-player");
-    if (!force && existing && existing.dataset.mounted === "1" && existing.offsetWidth > 0) return;
-
-    frame.innerHTML = "";
-    const tp = document.createElement("twisty-player");
-    tp.id = "smart-twisty-player";
-    tp.setAttribute("puzzle", "3x3x3");
-    tp.setAttribute("visualization", "3D");
-    tp.setAttribute("background", "none");
-    tp.setAttribute("control-panel", "none");
-    tp.setAttribute("camera-latitude", "22");
-    tp.setAttribute("camera-longitude", "34");
-    tp.style.width = "100%";
-    tp.style.height = "100%";
-    tp.style.display = "block";
-    tp.dataset.mounted = "1";
-    frame.appendChild(tp);
-
-    try {
-      tp.experimentalSetupAlg = currentScramble || "";
-      tp.alg = "";
-    } catch {}
-  } else {
-    frame.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${renderIsoCubeSVG(getCubeFromScramble(currentScramble || ""), 36, 130, 115, "0 0 260 230")}</div>`;
-    customElements.whenDefined("twisty-player").then(() => {
-      if (activeTab === "smart") mountSmartCube(true);
-    });
-  }
-}
-
-function resetVcCubeToSolved() {
-  clearInterval(vcInspInterval); vcInspInterval = null;
-  cancelAnimationFrame(vcRafId); vcRafId = null;
-  vcCubeState = vcSolvedCube();
-  vcScrambleStr = "";
-  vcAlgHistory = [];
-  vcMoveCount = 0;
-  vcPendingPenalty = null;
-  setVcStateMode("idle");
-  if ($("vc-timer-display")) $("vc-timer-display").textContent = formatTime(0, settings.decimals);
-  if ($("vc-live-tps")) $("vc-live-tps").textContent = "0.0";
-  if ($("vc-live-moves")) $("vc-live-moves").textContent = "0";
-  if ($("vc-scramble-text")) $("vc-scramble-text").textContent = "Press SPACE to scramble";
-  mountVcCube(true);
-}
-
-async function scrambleAndReadyVc() {
-  clearInterval(vcInspInterval); vcInspInterval = null;
-  cancelAnimationFrame(vcRafId); vcRafId = null;
-  const res = await generateScramble("333");
-  vcScrambleStr = res.text;
-  vcAlgHistory = [];
-  vcCubeState = vcSolvedCube();
-  vcScrambleStr.trim().split(/\s+/).filter(Boolean).forEach((tok) => vcApplyToken(vcCubeState, tok));
-  vcMoveCount = 0;
-  vcPendingPenalty = null;
-
-  if ($("vc-scramble-text")) $("vc-scramble-text").textContent = vcScrambleStr;
-  if ($("vc-live-tps")) $("vc-live-tps").textContent = "0.0";
-  if ($("vc-live-moves")) $("vc-live-moves").textContent = "0";
-
-  mountVcCube(true);
-
-  if ($("vc-insp-toggle")?.checked) {
-    setVcStateMode("inspecting");
-    vcInspStart = performance.now();
-    if ($("vc-timer-display")) $("vc-timer-display").textContent = "15";
-    vcInspInterval = setInterval(() => {
-      if (vcStateMode !== "inspecting") { clearInterval(vcInspInterval); return; }
-      const el = performance.now() - vcInspStart;
-      if (el < 15000) { if ($("vc-timer-display")) $("vc-timer-display").textContent = String(Math.ceil((15000 - el) / 1000)); }
-      else if (el < 17000) { if ($("vc-timer-display")) $("vc-timer-display").textContent = "+2"; }
-      else {
-        clearInterval(vcInspInterval);
-        setVcStateMode("idle");
-        if ($("vc-timer-display")) $("vc-timer-display").textContent = "DNF";
-        showToast("VC Inspection > 17s — DNF");
-      }
-    }, 60);
-  } else {
-    setVcStateMode("ready");
-    if ($("vc-timer-display")) $("vc-timer-display").textContent = formatTime(0, settings.decimals);
-  }
-}
-
-function executeVcTurn(move) {
-  const isRotation = ["x", "y", "z"].includes(move[0]);
-
-  vcApplyToken(vcCubeState, move);
-  vcAlgHistory.push(move);
-
-  const tp = $("vc-twisty-player");
-  if (tp && customElements.get("twisty-player")) {
-    try {
-      tp.tempoScale = Number($("vc-speed-select")?.value || 5);
-      if (typeof tp.experimentalAddMove === "function") {
-        tp.experimentalAddMove(move, { cancel: false });
-      } else {
-        tp.alg = vcAlgHistory.join(" ");
-        tp.jumpToEnd?.();
-      }
-    } catch {
-      try { tp.alg = vcAlgHistory.join(" "); tp.jumpToEnd?.(); } catch {}
-    }
-  } else {
-    const frame = document.querySelector("#view-vc .vc-cube-frame");
-    if (frame) frame.innerHTML = `<div style="width:100%;height:100%;display:grid;place-items:center;">${renderIsoCubeSVG(vcCubeState, 40, 140, 125, "0 0 280 250")}</div>`;
-  }
-
-  if ((vcStateMode === "ready" || vcStateMode === "inspecting") && !isRotation) {
-    vcPendingPenalty = null;
-    if (vcStateMode === "inspecting") {
-      const ie = performance.now() - vcInspStart;
-      clearInterval(vcInspInterval); vcInspInterval = null;
-      if (ie > 15000) vcPendingPenalty = "+2";
-    }
-    vcStartTime = performance.now();
-    vcMoveCount = 1;
-    setVcStateMode("solving");
-    if ($("vc-live-moves")) $("vc-live-moves").textContent = "1";
-
-    const tick = () => {
-      if (vcStateMode !== "solving") return;
-      const el = performance.now() - vcStartTime;
-      if ($("vc-timer-display")) $("vc-timer-display").textContent = formatTime(el, settings.decimals);
-      if (el > 250 && $("vc-live-tps")) $("vc-live-tps").textContent = (vcMoveCount / (el / 1000)).toFixed(1);
-      vcRafId = requestAnimationFrame(tick);
-    };
-    vcRafId = requestAnimationFrame(tick);
-    return;
-  }
-
-  if (vcStateMode === "solving") {
-    if (!isRotation) vcMoveCount++;
-    if ($("vc-live-moves")) $("vc-live-moves").textContent = String(vcMoveCount);
-
-    if (vcIsSolved(vcCubeState)) {
-      const stopTime = performance.now();
-      cancelAnimationFrame(vcRafId); vcRafId = null;
-      const rawMs = Math.max(1, Math.round(stopTime - vcStartTime));
-      const tps = Number((vcMoveCount / (rawMs / 1000)).toFixed(2));
-      setVcStateMode("solved");
-
-      const prevBest = calculateBest(vcSolves);
-      const solve = {
-        id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
-        rawMs, penalty: vcPendingPenalty, moves: vcMoveCount, tps,
-        scramble: vcScrambleStr, createdAt: Date.now(),
-      };
-      vcPendingPenalty = null;
-
-      if ($("vc-timer-display")) $("vc-timer-display").textContent = formatSolve(solve, settings.decimals);
-      if ($("vc-live-tps")) $("vc-live-tps").textContent = tps.toFixed(1);
-
-      vcSolves.push(solve);
-      localStorage.setItem(STORAGE_VC_SOLVES_KEY, JSON.stringify(vcSolves));
-      renderVcStatsAndHistory();
-
-      if (prevBest !== null && prevBest !== Infinity && getEffectiveMs(solve) < prevBest) {
-        showToast(`NEW VC PB! ${formatSolve(solve, settings.decimals)} (${tps} TPS)`);
-        triggerConfetti();
-      }
-    }
-  }
-}
-
-function handleVcKeyDown(e) {
-  if (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT") return;
-  if (e.code === "Space") {
-    e.preventDefault();
-    if (e.repeat) return;
-    if (vcStateMode !== "solving") scrambleAndReadyVc();
-    return;
-  }
-  if (e.key === "Escape") {
-    e.preventDefault();
-    resetVcCubeToSolved();
-    return;
-  }
-  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  const move = VC_KEYMAP[e.code];
-  if (move) {
-    e.preventDefault();
-    executeVcTurn(move);
-  }
-}
-
-function renderVcStatsAndHistory() {
-  if (!$("vc-solve-list")) return;
-  const dec = settings.decimals;
-  const best = calculateBest(vcSolves), ao5 = calculateTrimmedAverage(vcSolves, 5), ao12 = calculateTrimmedAverage(vcSolves, 12);
-  const maxTps = vcSolves.length ? Math.max(...vcSolves.map((s) => s.tps || 0)) : 0;
-
-  if ($("vc-stat-best")) $("vc-stat-best").textContent = best === null ? "-" : formatTime(best, dec);
-  if ($("vc-stat-ao5")) $("vc-stat-ao5").textContent = ao5 === null ? "-" : formatTime(ao5, dec);
-  if ($("vc-stat-ao12")) $("vc-stat-ao12").textContent = ao12 === null ? "-" : formatTime(ao12, dec);
-  if ($("vc-stat-tps")) $("vc-stat-tps").textContent = maxTps > 0 ? maxTps.toFixed(1) : "-";
-  if ($("vc-solve-count")) $("vc-solve-count").textContent = String(vcSolves.length);
-
-  $("vc-solve-list").innerHTML = vcSolves.slice().reverse().slice(0, 60).map((s, idx) => `
-    <li class="solve-item" data-vcid="${s.id}">
-      <span class="solve-index">${vcSolves.length - idx}.</span>
-      <span class="solve-time">${formatSolve(s, dec)} <small class="muted-text" style="font-size:0.7rem;">(${s.tps || "-"} TPS)</small></span>
-      <div class="solve-item-actions"><button class="mini-btn" data-vcdel="${s.id}" type="button">×</button></div>
-    </li>
-  `).join("");
-}
-
-function initVirtualCubeUI() {
-  $("vc-new-scramble-btn")?.addEventListener("click", () => { $("vc-new-scramble-btn").blur(); scrambleAndReadyVc(); });
-  $("vc-reset-btn")?.addEventListener("click", () => { $("vc-reset-btn").blur(); resetVcCubeToSolved(); });
-  $("vc-keymap-toggle-btn")?.addEventListener("click", () => { $("vc-keymap-card")?.classList.toggle("hidden"); });
-  $("vc-touch-pad")?.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-vcmove]");
-    if (btn) { btn.blur(); executeVcTurn(btn.dataset.vcmove); }
-  });
-  $("vc-clear-btn")?.addEventListener("click", () => {
-    if (vcSolves.length && confirm(`Clear ${vcSolves.length} Virtual Cube solves?`)) {
-      vcSolves = [];
-      localStorage.setItem(STORAGE_VC_SOLVES_KEY, "[]");
-      renderVcStatsAndHistory();
-    }
-  });
-  $("vc-solve-list")?.addEventListener("click", (e) => {
-    const del = e.target.closest("button[data-vcdel]");
-    if (del) {
-      vcSolves = vcSolves.filter((s) => s.id !== del.dataset.vcdel);
-      localStorage.setItem(STORAGE_VC_SOLVES_KEY, JSON.stringify(vcSolves));
-      renderVcStatsAndHistory();
-    }
-  });
-  renderVcStatsAndHistory();
-}
-
-// === SMART CUBE ENGINE (DECRYPTS GAN CUBES + GOCUBE + VIRTUAL) ===
-let activeSmartConnection = null;
-let smartTargetScramble = [];
-let smartScrambleIdx = 0;
-let smartMistakes = [];
-let smartMode = "scrambling";
-let smartStartTime = 0;
-let smartSolveMoves = [];
-let smartRafId = null;
-let smartVirtualActive = false;
-
-function resetSmartScrambleTracker() {
-  smartTargetScramble = (currentScramble || "").trim().split(/\s+/).filter(Boolean);
-  smartScrambleIdx = 0;
-  smartMistakes = [];
-  smartMode = "scrambling";
-  smartSolveMoves = [];
-  renderSmartGuidance();
-}
-
-function renderSmartGuidance() {
-  const targetEl = $("smart-target-move-display"), undoEl = $("smart-undo-banner"), progressEl = $("smart-scramble-progress"), barEl = $("smart-scramble-tokens-bar");
-  if (!targetEl) return;
-  if (progressEl) progressEl.textContent = `${smartScrambleIdx}/${smartTargetScramble.length}`;
-
-  if (smartMistakes.length > 0) {
-    const neededUndo = smartMistakes[smartMistakes.length - 1];
-    targetEl.textContent = neededUndo; targetEl.style.color = "var(--neon-red)";
-    undoEl?.classList.remove("hidden");
-    if ($("smart-undo-text")) $("smart-undo-text").textContent = neededUndo;
-    if ($("smart-status-banner")) $("smart-status-banner").textContent = "Mistake detected — follow red undo instruction";
-  } else if (smartMode === "scrambling") {
-    targetEl.style.color = "var(--neon-blue)"; undoEl?.classList.add("hidden");
-    targetEl.textContent = smartTargetScramble[smartScrambleIdx] || "READY";
-    if ($("smart-status-banner")) $("smart-status-banner").textContent = "Scramble physical cube using guidance on the left";
-  } else if (smartMode === "ready") {
-    targetEl.style.color = "#22c55e"; undoEl?.classList.add("hidden"); targetEl.textContent = "SOLVE!";
-    if ($("smart-status-banner")) $("smart-status-banner").textContent = "Cube ready! Timer starts on first turn";
-  }
-
-  if (barEl) {
-    barEl.innerHTML = smartTargetScramble.map((tok, i) => {
-      const cls = i < smartScrambleIdx ? "done" : i === smartScrambleIdx ? "current" : "";
-      return `<span class="smart-token ${cls}">${tok}</span>`;
-    }).join("");
-  }
-}
-
-function handleIncomingSmartMove(moveStr) {
-  const player = $("smart-twisty-player");
-  try { player?.experimentalAddMove?.(moveStr, { cancel: false }); } catch { try { player?.experimentalAddMove?.(moveStr); } catch {} }
-
-  const invert = (m) => m.endsWith("2") ? m : m.endsWith("'") ? m.slice(0, -1) : m + "'";
-
-  if (smartMode === "scrambling") {
-    if (smartMistakes.length > 0) {
-      if (moveStr === smartMistakes[smartMistakes.length - 1]) smartMistakes.pop();
-      else smartMistakes.push(invert(moveStr));
-    } else {
-      if (moveStr === smartTargetScramble[smartScrambleIdx]) {
-        smartScrambleIdx++;
-        if (smartScrambleIdx >= smartTargetScramble.length) {
-          smartMode = "ready";
-          if ($("smart-timer-display")) $("smart-timer-display").textContent = "0.00";
-        }
-      } else {
-        smartMistakes.push(invert(moveStr));
-      }
-    }
-    renderSmartGuidance();
-  } else if (smartMode === "ready") {
-    smartMode = "solving"; smartStartTime = performance.now(); smartSolveMoves = [{ move: moveStr, time: 0 }];
-    if ($("smart-live-phase")) $("smart-live-phase").textContent = "Solving";
-    const tick = () => {
-      if (smartMode !== "solving") return;
-      const elapsed = Math.round(performance.now() - smartStartTime);
-      if ($("smart-timer-display")) $("smart-timer-display").textContent = formatTime(elapsed, 2);
-      if ($("smart-live-tps")) $("smart-live-tps").textContent = elapsed > 400 ? (smartSolveMoves.length / (elapsed / 1000)).toFixed(1) : "0.0";
-      if ($("smart-live-moves")) $("smart-live-moves").textContent = String(smartSolveMoves.length);
-      smartRafId = requestAnimationFrame(tick);
-    };
-    smartRafId = requestAnimationFrame(tick);
-    renderSmartGuidance();
-  } else if (smartMode === "solving") {
-    const elapsed = Math.round(performance.now() - smartStartTime);
-    smartSolveMoves.push({ move: moveStr, time: elapsed });
-    if ($("smart-live-moves")) $("smart-live-moves").textContent = String(smartSolveMoves.length);
-  }
-}
-
-async function connectSmartCube() {
-  if (!navigator.bluetooth) { showToast("Web Bluetooth is not supported in this browser. Use Chrome or Edge."); return; }
-  try {
-    showToast("Select your Smart Cube in the Bluetooth dialog...");
-    const { connectGanCube } = await import("https://cdn.jsdelivr.net/npm/gan-web-bluetooth@3.0.2/+esm");
-    activeSmartConnection = await connectGanCube();
-    const deviceName = activeSmartConnection.deviceName || "GAN Smart Cube";
-    if ($("smart-device-name")) $("smart-device-name").textContent = deviceName;
-    $("smart-disconnected-box")?.classList.add("hidden");
-    $("smart-connected-box")?.classList.remove("hidden");
-    showToast(`Connected to ${deviceName}!`);
-
-    activeSmartConnection.events$.subscribe((event) => {
-      if (event.type === "MOVE") handleIncomingSmartMove(event.move);
-      else if (event.type === "BATTERY") {
-        if ($("smart-battery-badge")) {
-          $("smart-battery-badge").textContent = `${event.batteryLevel}%`;
-          $("smart-battery-badge").classList.remove("hidden");
-        }
-      }
-    });
-
-    mountSmartCube(true);
-    resetSmartScrambleTracker();
-  } catch (err) {
-    console.warn("GAN Driver error:", err);
-    fallbackBluetoothConnect();
-  }
-}
-
-async function fallbackBluetoothConnect() {
-  try {
-    const device = await navigator.bluetooth.requestDevice({
-      filters: [{ namePrefix: "GAN" }, { namePrefix: "GoCube" }, { namePrefix: "Rubiks" }, { namePrefix: "Giiker" }, { namePrefix: "MG" }],
-      optionalServices: ["6e400001-b5a3-f393-e0a9-e50e24dcca9e", "0000fff0-0000-1000-8000-00805f9b34fb"],
-    });
-    const server = await device.gatt.connect();
-    if ($("smart-device-name")) $("smart-device-name").textContent = device.name || "Smart Cube";
-    $("smart-disconnected-box")?.classList.add("hidden");
-    $("smart-connected-box")?.classList.remove("hidden");
-
-    if (device.name && (device.name.startsWith("GAN") || device.name.startsWith("MG"))) {
-      let savedMac = localStorage.getItem(STORAGE_GAN_MAC_PREFIX + device.name);
-      if (!savedMac) {
-        savedMac = prompt(`Enter the Bluetooth MAC Address of your ${device.name} (XX:XX:XX:XX:XX:XX).\nFind it at chrome://bluetooth-internals/#devices:`, "CF:30:16:02:AB:CD");
-        if (savedMac) localStorage.setItem(STORAGE_GAN_MAC_PREFIX + device.name, savedMac.trim());
-      }
-    }
-
-    const services = await server.getPrimaryServices();
-    for (const s of services) {
-      const chars = await s.getCharacteristics();
-      for (const c of chars) {
-        if (c.properties.notify) {
-          await c.startNotifications();
-          c.addEventListener("characteristicvaluechanged", (e) => {
-            const dv = e.target.value;
-            if (dv.byteLength >= 8 && dv.getUint8(0) === 0x2a) {
-              const face = ["B", "F", "U", "D", "L", "R"][dv.getUint8(1)];
-              if (face) handleIncomingSmartMove(dv.getUint8(2) === 1 ? face : face + "'");
-            }
-          });
-        }
-      }
-    }
-    showToast(`Connected to ${device.name}!`);
-    mountSmartCube(true);
-    resetSmartScrambleTracker();
-  } catch (e) {
-    if (e.name !== "NotFoundError") showToast(e.message || "Connection failed");
-  }
-}
-
-function disconnectSmartCube() {
-  try { activeSmartConnection?.disconnect?.(); } catch {}
-  activeSmartConnection = null;
-  $("smart-disconnected-box")?.classList.remove("hidden");
-  $("smart-connected-box")?.classList.add("hidden");
-  $("smart-battery-badge")?.classList.add("hidden");
-  showToast("Cube disconnected");
-}
-
-function initSmartCubeUI() {
-  $("smart-connect-btn")?.addEventListener("click", connectSmartCube);
-  $("smart-disconnect-btn")?.addEventListener("click", disconnectSmartCube);
-
-  $("smart-new-scramble-btn")?.addEventListener("click", () => {
-    loadNextScramble("333").then(() => {
-      if ($("smart-scramble-text")) $("smart-scramble-text").textContent = currentScramble;
-      mountSmartCube(true);
-      resetSmartScrambleTracker();
-    });
-  });
-
-  $("smart-reset-cube-btn")?.addEventListener("click", () => {
-    const player = $("smart-twisty-player");
-    if (player) { player.cameraLatitude = 22; player.cameraLongitude = 34; }
-    mountSmartCube(true);
-    showToast("Virtual cube view reset");
-  });
-
-  $("smart-virtual-btn")?.addEventListener("click", () => {
-    smartVirtualActive = !smartVirtualActive;
-    $("smart-virtual-btn").classList.toggle("active", smartVirtualActive);
-    showToast(smartVirtualActive ? "Keyboard mode on: press U, D, L, R, F, B" : "Keyboard mode off");
-    resetSmartScrambleTracker();
-  });
-
-  window.addEventListener("keydown", (e) => {
-    if (!smartVirtualActive || activeTab !== "smart") return;
-    const key = e.key.toUpperCase();
-    if (["U", "D", "L", "R", "F", "B"].includes(key)) {
-      handleIncomingSmartMove(e.shiftKey ? `${key}'` : key);
-    }
-  });
-
-  if ($("smart-scramble-text")) $("smart-scramble-text").textContent = currentScramble || "Loading...";
-  resetSmartScrambleTracker();
-}
 
 init();
