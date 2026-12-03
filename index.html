@@ -381,71 +381,69 @@
       </div>
     </section>
 
-    <!-- VIEW 5: SMART CUBE (ELECTRIC CYAN STAGE) -->
+    <!-- VIEW 5: SMART CUBE (MATCHES TIMER LAYOUT) -->
     <section id="view-smart" class="view timer-layout smart-view hidden">
-      <!-- LEFT SIDEBAR: CONNECTION & SCRAMBLE GUIDE -->
+      <!-- LEFT SIDEBAR -->
       <aside class="left-sidebar">
-        <!-- HARDWARE STATUS (COLLAPSES WHEN CONNECTED) -->
-        <div class="panel-card smart-card">
-          <div class="panel-header">
-            <span>Hardware</span>
-            <span id="smart-battery-badge" class="smart-battery-pill hidden">100%</span>
+        <!-- HARDWARE (AUTO-COLLAPSES ONCE CONNECTED) -->
+        <div class="panel-card">
+          <div class="panel-header"><span>Smart Hardware</span></div>
+
+          <!-- When Disconnected: Clean Button -->
+          <div id="smart-disconnected-box">
+            <button id="smart-connect-btn" class="btn-primary full-width" type="button" style="background:var(--neon-blue); color:#000; font-weight:700;">Connect Bluetooth Cube</button>
+            <button id="smart-virtual-btn" class="btn-text full-width" type="button" style="margin-top:0.4rem;">Keyboard Test Mode</button>
           </div>
 
-          <!-- Shown when DISCONNECTED -->
-          <div id="smart-disconnected-box" class="smart-conn-block">
-            <button id="smart-connect-btn" class="btn-primary smart-btn-glow full-width" type="button">Connect Bluetooth Cube</button>
-            <button id="smart-virtual-btn" class="btn-text" type="button" style="margin-top:0.3rem;">Keyboard Test Mode</button>
-          </div>
-
-          <!-- Shown when CONNECTED (Sleek & minimal) -->
-          <div id="smart-connected-box" class="smart-connected-row hidden">
-            <div class="smart-device-meta">
-              <span class="smart-live-dot"></span>
+          <!-- When Connected: Tiny, Out-Of-The-Way Badge -->
+          <div id="smart-connected-box" class="smart-connected-badge hidden">
+            <div style="display:flex; align-items:center; gap:0.55rem;">
+              <span class="status-dot-live"></span>
               <div>
-                <strong id="smart-device-name">GAN Cube</strong>
-                <small id="smart-conn-status" class="muted-text">Live Sync</small>
+                <strong id="smart-device-name" style="font-size:0.86rem; color:#fff;">GAN Cube</strong>
+                <small id="smart-conn-status" style="display:block; font-size:0.7rem; color:var(--neon-blue);">Live Sync</small>
               </div>
             </div>
-            <button id="smart-disconnect-btn" class="mini-btn" type="button">Disconnect</button>
+            <button id="smart-disconnect-btn" class="btn-mini-pill" type="button">Disconnect</button>
           </div>
         </div>
 
-        <!-- GUIDED SCRAMBLE CHECKER -->
-        <div class="panel-card smart-card" style="flex:1;">
+        <!-- SCRAMBLE CHECKER GUIDE -->
+        <div class="panel-card" style="flex:1;">
           <div class="panel-header">
             <span>Scramble Guide</span>
             <span id="smart-scramble-progress">0/0</span>
           </div>
           
-          <div class="smart-guide-center">
-            <span class="smart-guide-label">NEXT MOVE</span>
-            <strong id="smart-target-move-display" class="smart-big-move">READY</strong>
+          <div class="smart-target-box">
+            <small style="font-size:0.65rem; letter-spacing:0.1em; color:var(--text-secondary);">NEXT MOVE</small>
+            <strong id="smart-target-move-display" class="smart-target-letter">READY</strong>
           </div>
 
-          <div id="smart-undo-banner" class="smart-undo-banner hidden">
+          <div id="smart-undo-banner" class="smart-undo-card hidden">
             <span>⚠️ Wrong Move!</span>
             <strong>Undo: Turn <span id="smart-undo-text">U'</span></strong>
           </div>
 
-          <div id="smart-scramble-tokens-bar" class="smart-tokens-bar"></div>
+          <div id="smart-scramble-tokens-bar" class="smart-token-chips"></div>
         </div>
       </aside>
 
-      <!-- CENTER STAGE: SCRAMBLE BOX + 3D CUBE + TIMER -->
-      <section class="center-stage smart-center-stage">
-        <!-- Scramble text box identical to regular timer -->
-        <div class="scramble-area has-box smart-scramble-box">
+      <!-- CENTER STAGE (IDENTICAL TO MAIN TIMER STAGE) -->
+      <section class="center-stage smart-stage-center">
+        <!-- Scramble Box at Top -->
+        <div class="scramble-area has-box" style="width:100%; max-width:700px;">
           <p id="smart-scramble-text" class="scramble-text">Loading scramble...</p>
           <div class="scramble-controls">
             <button id="smart-new-scramble-btn" class="btn-outline" type="button">New Scramble</button>
-            <button id="smart-reset-cube-btn" class="btn-outline" type="button">Reset 3D Cube</button>
+            <button id="smart-reset-cube-btn" class="btn-outline" type="button">Reset View</button>
           </div>
         </div>
 
-        <!-- Centered 3D Digital Twin + Live Digital Timer -->
-        <div class="smart-core-stage">
-          <div id="smart-cube-viewport" class="smart-cube-viewport">
+        <!-- Centered 3D Digital Twin + Big Timer -->
+        <div class="smart-cube-timer-stack">
+          <!-- Giant 3D Cube Digital Twin -->
+          <div class="smart-cube-frame">
             <twisty-player
               id="smart-twisty-player"
               puzzle="3x3x3"
@@ -457,42 +455,44 @@
             ></twisty-player>
           </div>
 
-          <div class="smart-timer-cluster">
-            <div id="smart-timer-display" class="timer-display smart-timer-digits">0.00</div>
+          <!-- Digital Timer Display -->
+          <div class="timer-core" style="padding:0.5rem 2rem;">
+            <div id="smart-timer-display" class="timer-display" style="font-size:clamp(4rem, 6.5rem, 8rem); color:#fff; text-shadow:0 0 30px rgba(0,240,255,0.4);">0.00</div>
             
-            <div class="smart-hud-pills">
-              <div class="smart-hud-pill"><span>TPS</span><strong id="smart-live-tps">0.0</strong></div>
-              <div class="smart-hud-pill"><span>Moves</span><strong id="smart-live-moves">0</strong></div>
-              <div class="smart-hud-pill"><span>Phase</span><strong id="smart-live-phase">Ready</strong></div>
+            <div class="smart-telemetry-pill">
+              <div><span>TPS</span><strong id="smart-live-tps">0.0</strong></div>
+              <div><span>Moves</span><strong id="smart-live-moves">0</strong></div>
+              <div><span>Phase</span><strong id="smart-live-phase" style="color:var(--neon-blue);">Ready</strong></div>
             </div>
           </div>
         </div>
 
+        <!-- Bottom Stage Note -->
         <div class="bottom-stage">
-          <span id="smart-status-banner" class="muted-text" style="font-size:0.78rem;">Scramble with physical cube to ready timer</span>
+          <span id="smart-status-banner" class="muted-text" style="font-size:0.78rem;">Scramble physical cube to ready timer</span>
         </div>
       </section>
 
-      <!-- RIGHT SIDEBAR: STATS & SOLVE HISTORY -->
+      <!-- RIGHT SIDEBAR (STATS & SESSION) -->
       <aside class="right-sidebar">
-        <section class="stats-grid" aria-label="Smart Cube Stats">
+        <section class="stats-grid" aria-label="Smart Stats">
           <div class="stat-card"><span class="stat-label">Best</span><span id="smart-stat-best" class="stat-value">-</span></div>
           <div class="stat-card"><span class="stat-label">Ao5</span><span id="smart-stat-ao5" class="stat-value">-</span></div>
           <div class="stat-card"><span class="stat-label">Ao12</span><span id="smart-stat-ao12" class="stat-value">-</span></div>
           <div class="stat-card"><span class="stat-label">Avg TPS</span><span id="smart-stat-tps" class="stat-value">-</span></div>
         </section>
 
-        <div class="panel-card smart-card" style="margin-top:0.4rem;">
+        <div class="panel-card" style="margin-top:0.5rem;">
           <div class="toggle-card" style="border:none; padding:0; background:transparent;">
             <div>
-              <strong>Sync to Main Session</strong>
-              <small class="muted-text" style="display:block;">Marks solves with blue dot</small>
+              <strong>Sync to Main History</strong>
+              <small class="muted-text" style="display:block;">Shows with blue dot</small>
             </div>
             <label class="switch"><input id="smart-autosync-toggle" type="checkbox" checked /><span class="switch-track"></span></label>
           </div>
         </div>
 
-        <section class="history-section" style="margin-top:0.4rem;">
+        <section class="history-section" style="margin-top:0.5rem;">
           <div class="history-header">
             <span>Smart Solves</span>
             <span id="smart-solve-count" class="muted-text">0 solves</span>

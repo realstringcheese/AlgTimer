@@ -1121,6 +1121,163 @@ function disconnectSmartCube() {
   showToast("Cube disconnected");
 }
 
+// === OFFICIAL SMART CUBE ENGINE (DECRYPTS GAN + GOCUBE) ===
+let activeSmartPuzzle = null;
+let smartConnected = false;
+let smartTargetScramble = [];
+let smartScrambleIdx = 0;
+let smartMistakes = [];
+let smartMode = "scrambling"; // "scrambling" | "ready" | "solving"
+let smartStartTime = 0;
+let smartSolveMoves = [];
+let smartRafId = null;
+let smartVirtualActive = false;
+
+function resetSmartScrambleTracker() {
+  smartTargetScramble = (currentScramble || "").trim().split(/\s+/).filter(Boolean);
+  smartScrambleIdx = 0;
+  smartMistakes = [];
+  smartMode = "scrambling";
+  smartSolveMoves = [];
+  renderSmartGuidance();
+}
+
+function renderSmartGuidance() {
+  const targetEl = $("smart-target-move-display");
+  const undoEl = $("smart-undo-banner");
+  const progressEl = $("smart-scramble-progress");
+  const barEl = $("smart-scramble-tokens-bar");
+
+  if (!targetEl) return;
+  progressEl.textContent = `${smartScrambleIdx}/${smartTargetScramble.length}`;
+
+  if (smartMistakes.length > 0) {
+    const neededUndo = smartMistakes[smartMistakes.length - 1];
+    targetEl.textContent = neededUndo;
+    targetEl.style.color = "var(--neon-red)";
+    undoEl.classList.remove("hidden");
+    $("smart-undo-text").textContent = neededUndo;
+    $("smart-status-banner").textContent = "Mistake detected — follow red undo instruction";
+  } else if (smartMode === "scrambling") {
+    targetEl.style.color = "var(--neon-blue)";
+    undoEl.classList.add("hidden");
+    const nextMove = smartTargetScramble[smartScrambleIdx] || "READY";
+    targetEl.textContent = nextMove;
+    $("smart-status-banner").textContent = "Scramble physical cube using guidance on the left";
+  } else if (smartMode === "ready") {
+    targetEl.style.color = "#22c55e";
+    undoEl.classList.add("hidden");
+    targetEl.textContent = "SOLVE!";
+    $("smart-status-banner").textContent = "Cube ready! Timer starts on first turn";
+  }
+
+  if (barEl) {
+    barEl.innerHTML = smartTargetScramble.map((tok, i) => {
+      const cls = i < smartScrambleIdx ? "done" : i === smartScrambleIdx ? "current" : "";
+      return `<span class="smart-token ${cls}">${tok}</span>`;
+    }).join("");
+  }
+}
+
+function handleIncomingSmartMove(moveStr) {
+  // Mirror physical move onto virtual 3D cube immediately
+  const player = $("smart-twisty-player");
+  try {
+    player?.experimentalAddMove?.(moveStr);
+  } catch {}
+
+  const invert = (m) => m.endsWith("2") ? m : m.endsWith("'") ? m.slice(0, -1) : m + "'";
+
+  if (smartMode === "scrambling") {
+    if (smartMistakes.length > 0) {
+      if (moveStr === smartMistakes[smartMistakes.length - 1]) {
+        smartMistakes.pop();
+      } else {
+        smartMistakes.push(invert(moveStr));
+      }
+    } else {
+      if (moveStr === smartTargetScramble[smartScrambleIdx]) {
+        smartScrambleIdx++;
+        if (smartScrambleIdx >= smartTargetScramble.length) {
+          smartMode = "ready";
+          $("smart-timer-display").textContent = "0.00";
+        }
+      } else {
+        smartMistakes.push(invert(moveStr));
+      }
+    }
+    renderSmartGuidance();
+  } else if (smartMode === "ready") {
+    // First turn auto-starts timer
+    smartMode = "solving";
+    smartStartTime = performance.now();
+    smartSolveMoves = [{ move: moveStr, time: 0 }];
+    $("smart-live-phase").textContent = "Solving";
+
+    const tick = () => {
+      if (smartMode !== "solving") return;
+      const elapsed = Math.round(performance.now() - smartStartTime);
+      $("smart-timer-display").textContent = formatTime(elapsed, 2);
+      const tps = elapsed > 400 ? (smartSolveMoves.length / (elapsed / 1000)).toFixed(1) : "0.0";
+      $("smart-live-tps").textContent = tps;
+      $("smart-live-moves").textContent = String(smartSolveMoves.length);
+      smartRafId = requestAnimationFrame(tick);
+    };
+    smartRafId = requestAnimationFrame(tick);
+    renderSmartGuidance();
+  } else if (smartMode === "solving") {
+    const elapsed = Math.round(performance.now() - smartStartTime);
+    smartSolveMoves.push({ move: moveStr, time: elapsed });
+    $("smart-live-moves").textContent = String(smartSolveMoves.length);
+  }
+}
+
+async function connectSmartCube() {
+  try {
+    // Loads official cubing.js bluetooth module with full GAN & GoCube decryption
+    const { connectSmartPuzzle } = await import("https://cdn.cubing.net/v0/js/cubing/bluetooth");
+    activeSmartPuzzle = await connectSmartPuzzle();
+    smartConnected = true;
+
+    // Collapse connection UI
+    const deviceName = activeSmartPuzzle.device?.name || "GAN Smart Cube";
+    $("smart-device-name").textContent = deviceName;
+    $("smart-disconnected-box").classList.add("hidden");
+    $("smart-connected-box").classList.remove("hidden");
+
+    showToast(`Connected to ${deviceName}!`);
+
+    // Stream decrypted physical moves
+    activeSmartPuzzle.addAlgLeafListener((e) => {
+      const moveStr = e.latestAlgLeaf.toString();
+      handleIncomingSmartMove(moveStr);
+    });
+
+    // Reset 3D view
+    const player = $("smart-twisty-player");
+    if (player) {
+      player.alg = "";
+      player.experimentalSetupAlg = currentScramble || "";
+    }
+    resetSmartScrambleTracker();
+  } catch (err) {
+    if (err.name !== "NotFoundError") {
+      showToast(err.message || "Connection failed");
+    }
+  }
+}
+
+function disconnectSmartCube() {
+  try {
+    activeSmartPuzzle?.device?.gatt?.disconnect();
+  } catch {}
+  activeSmartPuzzle = null;
+  smartConnected = false;
+  $("smart-disconnected-box").classList.remove("hidden");
+  $("smart-connected-box").classList.add("hidden");
+  showToast("Cube disconnected");
+}
+
 function initSmartCubeUI() {
   $("smart-connect-btn")?.addEventListener("click", connectSmartCube);
   $("smart-disconnect-btn")?.addEventListener("click", disconnectSmartCube);
@@ -1151,7 +1308,7 @@ function initSmartCubeUI() {
   $("smart-virtual-btn")?.addEventListener("click", () => {
     smartVirtualActive = !smartVirtualActive;
     $("smart-virtual-btn").classList.toggle("active", smartVirtualActive);
-    showToast(smartVirtualActive ? "Keyboard mode active: press U, D, L, R, F, B" : "Keyboard mode off");
+    showToast(smartVirtualActive ? "Keyboard mode on: press U, D, L, R, F, B" : "Keyboard mode off");
     resetSmartScrambleTracker();
   });
 
